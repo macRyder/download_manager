@@ -27,7 +27,7 @@ const dbPath = path.join(__dirname, 'data', 'downloads.db');
 fs.mkdirSync(path.join(__dirname, 'data'), { recursive: true });
 const databaseService = new DatabaseService(dbPath);
 
-const sseService = new SSEService();
+const sseService = new SSEService(logger);
 const downloadManager = new DownloadManager(
   config.BASE_DOWNLOAD_DIR,
   sseService,
@@ -51,7 +51,7 @@ app.get('/api/events', (req, res) => {
 });
 
 // Routes
-app.use('/api/folders', createFolderRoutes(config.BASE_DOWNLOAD_DIR));
+app.use('/api/folders', createFolderRoutes(config.BASE_DOWNLOAD_DIR, sseService, logger));
 app.use('/api/download', createDownloadRoutes(downloadManager));
 
 // Health check

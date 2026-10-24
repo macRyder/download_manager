@@ -306,6 +306,15 @@
   background: #ffe082;
 }
 
+.btn-extract {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+.btn-extract:hover:not(:disabled) {
+  background: #c8e6c9;
+}
+
 .btn-delete {
   background: #ffebee;
   color: #c62828;
@@ -390,6 +399,201 @@
   cursor: pointer;
   transition: all 0.2s;
   font-size: 0.95rem;
+}
+
+/* Notification Banner */
+.notification-banner {
+  padding: 0.75rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-weight: 500;
+  font-size: 0.9rem;
+  animation: slideDown 0.3s ease;
+}
+
+@keyframes slideDown {
+  from { transform: translateY(-100%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.notification-success {
+  background: #e8f5e9;
+  color: #2e7d32;
+  border-bottom: 2px solid #4caf50;
+}
+
+.notification-error {
+  background: #ffebee;
+  color: #c62828;
+  border-bottom: 2px solid #f44336;
+}
+
+.notification-dismiss {
+  background: none;
+  border: none;
+  font-size: 1.3rem;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.7;
+  padding: 0 0.25rem;
+}
+
+.notification-dismiss:hover {
+  opacity: 1;
+}
+
+/* Horizontal Tabs */
+.picker-tabs {
+  display: flex;
+  border-bottom: 2px solid #e0e0e0;
+  flex-shrink: 0;
+}
+
+.picker-tab {
+  flex: 1;
+  padding: 0.85rem 1.5rem;
+  border: none;
+  background: #f9f9f9;
+  color: #666;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -2px;
+}
+
+.picker-tab:hover {
+  background: #f0f0f0;
+  color: #333;
+}
+
+.picker-tab.active {
+  background: white;
+  color: #667eea;
+  border-bottom-color: #667eea;
+}
+
+/* Extractions Panel */
+.extractions-panel {
+  min-height: 200px;
+}
+
+.extractions-header {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 1rem;
+}
+
+.btn-clear-extractions {
+  background: none;
+  border: 1px solid #ccc;
+  color: #666;
+  padding: 0.4rem 0.8rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-clear-extractions:hover {
+  background: #f0f0f0;
+  border-color: #999;
+  color: #333;
+}
+
+.extraction-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.extraction-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem;
+  border-radius: 8px;
+  border: 1px solid #e0e0e0;
+  position: relative;
+}
+
+.extraction-extracting {
+  background: #f3f4ff;
+  border-color: #667eea;
+}
+
+.extraction-complete {
+  background: #f1f8e9;
+  border-color: #4caf50;
+}
+
+.extraction-failed {
+  background: #fef0f0;
+  border-color: #f44336;
+}
+
+.extraction-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.extraction-icon {
+  font-size: 1.3rem;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.extraction-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.extraction-filename {
+  font-weight: 600;
+  color: #333;
+  word-break: break-word;
+}
+
+.extraction-status-text {
+  font-size: 0.85rem;
+  color: #666;
+}
+
+.extraction-progress-bar {
+  height: 6px;
+  background: #e0e0e0;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.extraction-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #667eea, #764ba2);
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+
+.extraction-dismiss {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  background: none;
+  border: none;
+  font-size: 1.3rem;
+  color: #999;
+  cursor: pointer;
+  padding: 0 0.3rem;
+  line-height: 1;
+}
+
+.extraction-dismiss:hover {
+  color: #333;
 }
 
 /* Responsive */

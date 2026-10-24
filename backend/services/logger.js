@@ -6,6 +6,20 @@ class Logger {
     this.logDir = logDir;
     fs.mkdirSync(logDir, { recursive: true });
     this._streams = {};
+    this._writeSessionHeaders();
+  }
+
+  _writeSessionHeaders() {
+    const LOG_FILES = ['app.log', 'downloads.log', 'sse.log'];
+    const separator = '\n' +
+      '='.repeat(80) + '\n' +
+      `  SESSION STARTED — ${new Date().toISOString()}\n` +
+      `  PID: ${process.pid} | Node: ${process.version}\n` +
+      '='.repeat(80) + '\n';
+
+    for (const file of LOG_FILES) {
+      this._getStream(file).write(separator);
+    }
   }
 
   _getStream(file) {
@@ -40,13 +54,22 @@ class Logger {
     this._write('app.log', 'ERROR', message, meta);
   }
 
-  // Download-specific logging — separate file for easy tailing
+  // Download-specific logging
   download(event, meta) {
     this._write('downloads.log', 'INFO', event, meta);
   }
 
   downloadError(event, meta) {
     this._write('downloads.log', 'ERROR', event, meta);
+  }
+
+  // SSE-specific logging
+  sse(event, meta) {
+    this._write('sse.log', 'INFO', event, meta);
+  }
+
+  sseError(event, meta) {
+    this._write('sse.log', 'ERROR', event, meta);
   }
 
   close() {

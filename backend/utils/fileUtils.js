@@ -1,5 +1,8 @@
 const fs = require('fs');
 const path = require('path');
+const StreamZip = require('node-stream-zip');
+const zlib = require('zlib');
+const { pipeline } = require('stream/promises');
 
 class FileUtils {
   static getFolderStructure(basePath, relativePath = '') {
@@ -114,6 +117,142 @@ class FileUtils {
 
   static extractFilename(url) {
     return url.split('/').pop().split('?')[0] || `download_${Date.now()}`;
+  }
+
+  static isArchive(filename) {
+    const lower = filename.toLowerCase();
+    return lower.endsWith('.zip') || lower.endsWith('.tar.gz') || lower.endsWith('.tgz')
+      || lower.endsWith('.tar.bz2') || lower.endsWith('.tar') || lower.endsWith('.gz');
+  }
+
+  /**
+   * Prepares extraction metadata without actually extracting.
+   * Returns { fullPath, outputDir, baseName, lower } or throws on validation failure.
+   */
+  static prepareExtraction(basePath, archivePath) {
+    const fullPath = path.join(basePath, archivePath);
+
+    if (!fs.existsSync(fullPath)) {
+      throw new Error('Archive file does not exist');
+    }
+
+    const filename = path.basename(archivePath);
+    const lower = filename.toLowerCase();
+
+    let baseName = filename;
+    if (lower.endsWith('.tar.gz') || lower.endsWith('.tar.bz2')) {
+      baseName = filename.slice(0, filename.lastIndexOf('.', filename.lastIndexOf('.') - 1));
+    } else if (lower.endsWith('.tgz')) {
+      baseName = filename.slice(0, -4);
+    } else {
+      baseName = filename.slice(0, filename.lastIndexOf('.'));
+    }
+
+    const parentDir = path.dirname(fullPath);
+    const outputDir = path.join(parentDir, baseName);
+
+    if (fs.existsSync(outputDir)) {
+      throw new Error(`Destination folder "${baseName}" already exists`);
+    }
+
+    return { fullPath, outputDir, baseName, lower };
+  }
+
+  /**
+   * Extract archive with progress callback.
+   * onProgress(percent, extractedCount, totalCount) called during extraction.
+   */
+  static async extractArchive(basePath, archivePath, onProgress) {
+    const { fullPath, outputDir, baseName, lower } = FileUtils.prepareExtraction(basePath, archivePath);
+
+    fs.mkdirSync(outputDir, { recursive: true });
+
+    try {
+      if (lower.endsWith('.zip')) {
+        return await FileUtils._extractZip(fullPath, outputDir, onProgress);
+      } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
+        return FileUtils._extractTarGz(fullPath, outputDir, onProgress);
+      } else if (lower.endsWith('.tar.bz2')) {
+        return FileUtils._extractTarBz2(fullPath, outputDir, onProgress);
+      } else if (lower.endsWith('.tar')) {
+        return FileUtils._extractTar(fullPath, outputDir, onProgress);
+      } else if (lower.endsWith('.gz')) {
+        await FileUtils._extractGz(fullPath, outputDir, baseName);
+        if (onProgress) onProgress(100, 1, 1);
+        return { outputDir, fileCount: 1 };
+      } else {
+        throw new Error('Unsupported archive format');
+      }
+    } catch (err) {
+      if (fs.existsSync(outputDir)) {
+        fs.rmSync(outputDir, { recursive: true, force: true });
+      }
+      throw err;
+    }
+  }
+
+  static async _extractZip(archivePath, outputDir, onProgress) {
+    const zip = new StreamZip.async({ file: archivePath });
+    try {
+      const entries = await zip.entries();
+      const totalEntries = Object.keys(entries).length;
+      let extracted = 0;
+
+      // Extract entry by entry so we can report progress
+      for (const entry of Object.values(entries)) {
+        if (entry.isDirectory) {
+          fs.mkdirSync(path.join(outputDir, entry.name), { recursive: true });
+        } else {
+          const entryDir = path.dirname(path.join(outputDir, entry.name));
+          fs.mkdirSync(entryDir, { recursive: true });
+          await zip.extract(entry, path.join(outputDir, entry.name));
+        }
+        extracted++;
+        if (onProgress) {
+          const percent = Math.round((extracted / totalEntries) * 100);
+          onProgress(percent, extracted, totalEntries);
+        }
+      }
+      return { outputDir, fileCount: extracted };
+    } finally {
+      await zip.close();
+    }
+  }
+
+  static _extractTarGz(archivePath, outputDir, onProgress) {
+    const { execSync } = require('child_process');
+    if (onProgress) onProgress(0, 0, 0);
+    execSync(`tar -xzf "${archivePath}" -C "${outputDir}"`, { timeout: 300000 });
+    const items = fs.readdirSync(outputDir, { recursive: true });
+    if (onProgress) onProgress(100, items.length, items.length);
+    return { outputDir, fileCount: items.length };
+  }
+
+  static _extractTarBz2(archivePath, outputDir, onProgress) {
+    const { execSync } = require('child_process');
+    if (onProgress) onProgress(0, 0, 0);
+    execSync(`tar -xjf "${archivePath}" -C "${outputDir}"`, { timeout: 300000 });
+    const items = fs.readdirSync(outputDir, { recursive: true });
+    if (onProgress) onProgress(100, items.length, items.length);
+    return { outputDir, fileCount: items.length };
+  }
+
+  static _extractTar(archivePath, outputDir, onProgress) {
+    const { execSync } = require('child_process');
+    if (onProgress) onProgress(0, 0, 0);
+    execSync(`tar -xf "${archivePath}" -C "${outputDir}"`, { timeout: 300000 });
+    const items = fs.readdirSync(outputDir, { recursive: true });
+    if (onProgress) onProgress(100, items.length, items.length);
+    return { outputDir, fileCount: items.length };
+  }
+
+  static async _extractGz(archivePath, outputDir, baseName) {
+    const outputPath = path.join(outputDir, baseName);
+    await pipeline(
+      fs.createReadStream(archivePath),
+      zlib.createGunzip(),
+      fs.createWriteStream(outputPath)
+    );
   }
 }
 

@@ -27,6 +27,8 @@ export const folderApi = {
     client.post('/folders/rename', { itemPath, newName }),
   move: (sourcePath, destinationPath) =>
     client.post('/folders/move', { sourcePath, destinationPath }),
+  extract: (itemPath) =>
+    client.post('/folders/extract', { itemPath }),
 };
 
 export const getEventsUrl = () => `${API_BASE}/events`;
