@@ -28,6 +28,16 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
     }
   }, [currentFolder, isOpen]);
 
+  // Lock body scroll while the modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const original = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = original;
+    };
+  }, [isOpen]);
+
   // Listen to SSE extraction events
   useEffect(() => {
     if (!isOpen) return;
@@ -212,7 +222,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="folder-picker-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="folder-picker-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="picker-header">
           <h2>Manage & Select Folder</h2>
           <button className="close-btn" onClick={onClose}>&times;</button>

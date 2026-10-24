@@ -31,7 +31,6 @@ class DownloadManager {
       id: downloadId,
       url,
       folder,
-      foldername: name,
       filename,
       name: name || filename,
       status: 'queued',
@@ -92,7 +91,6 @@ class DownloadManager {
           id: downloadId,
           url,
           folder,
-          foldername: name,
           filename,
           name: name || filename,
           status: 'downloading',
@@ -108,22 +106,11 @@ class DownloadManager {
         this.downloads.set(downloadId, downloadInfo);
       }
 
-      // Prepare download path and folder
-      let downloadPath = path.join(this.baseDir, folder || '');
-      let folderWasCreated = false;
-
-      if (name) {
-        downloadPath = path.join(downloadPath, name);
-        if (!fs.existsSync(downloadPath)) {
-          FileUtils.ensureDirectory(downloadPath);
-          folderWasCreated = true;
-        }
-      } else {
-        FileUtils.ensureDirectory(downloadPath);
-      }
-
+      // Prepare download path — download directly into the selected folder.
+      // The display name is purely cosmetic and does not create a subfolder.
+      const downloadPath = path.join(this.baseDir, folder || '');
+      FileUtils.ensureDirectory(downloadPath);
       downloadInfo.downloadPath = downloadPath;
-      downloadInfo.folderWasCreated = folderWasCreated;
 
       // Save URL to file for aria2c
       const urlFilePath = path.join('/tmp', `${downloadId}.url`);
@@ -175,6 +162,13 @@ class DownloadManager {
         // Clean up temp URL file
         if (fs.existsSync(urlFilePath)) {
           fs.unlinkSync(urlFilePath);
+        }
+
+        // User cancelled the download — status is already 'cancelled' and persisted;
+        // resolve (not reject) so BullMQ doesn't schedule a retry.
+        if (downloadInfo.cancelled) {
+          resolve();
+          return;
         }
 
         if (code === 0) {
@@ -243,7 +237,7 @@ class DownloadManager {
       url: downloadInfo.url,
       folder: downloadInfo.folder,
       connections: downloadInfo.connections,
-      name: downloadInfo.foldername,
+      name: downloadInfo.name,
     });
 
     this.logger.download('download_retry_manual', { id, name: downloadInfo.name });
@@ -355,6 +349,10 @@ class DownloadManager {
       throw new Error('Download not found');
     }
 
+    // Mark as user-cancelled so the worker's 'close' handler resolves instead
+    // of rejecting (which would trigger a BullMQ retry and resurrect the download).
+    download.cancelled = true;
+
     if (download.process) {
       download.process.kill();
     }
@@ -376,27 +374,15 @@ class DownloadManager {
       }
     }
 
-    if (download.foldername && download.downloadPath && download.folderWasCreated) {
-      try {
-        if (fs.existsSync(download.downloadPath)) {
-          fs.rmSync(download.downloadPath, { recursive: true, force: true });
-        }
-      } catch (e) {
-        this.logger.error('Failed to delete download folder', { path: download.downloadPath, error: e.message });
-      }
-    } else {
-      const basePath = download.foldername && download.downloadPath
-        ? download.downloadPath
-        : path.join(this.baseDir, download.folder || '');
-      const filePath = path.join(basePath, download.filename);
-      const aria2Path = filePath + '.aria2';
+    const basePath = download.downloadPath || path.join(this.baseDir, download.folder || '');
+    const filePath = path.join(basePath, download.filename);
+    const aria2Path = filePath + '.aria2';
 
-      try {
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-        if (fs.existsSync(aria2Path)) fs.unlinkSync(aria2Path);
-      } catch (e) {
-        this.logger.error('Failed to delete download files', { path: filePath, error: e.message });
-      }
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      if (fs.existsSync(aria2Path)) fs.unlinkSync(aria2Path);
+    } catch (e) {
+      this.logger.error('Failed to delete download files', { path: filePath, error: e.message });
     }
   }
 

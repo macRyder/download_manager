@@ -78,10 +78,10 @@ class FileUtils {
     }
 
     fs.renameSync(fullPath, newFullPath);
-    
-    const relativeItemPath = path.relative(basePath, itemPath.includes('/') ? path.join(basePath, itemPath) : itemPath);
-    const newRelativePath = path.join(path.dirname(relativeItemPath || '.'), newName);
-    
+
+    const parentRel = path.relative(basePath, parentPath);
+    const newRelativePath = parentRel ? path.join(parentRel, newName) : newName;
+
     return newRelativePath;
   }
 
@@ -116,7 +116,26 @@ class FileUtils {
   }
 
   static extractFilename(url) {
-    return url.split('/').pop().split('?')[0] || `download_${Date.now()}`;
+    if (!url) return `download_${Date.now()}`;
+
+    // Prefer robust URL parsing (handles query strings, fragments, percent-encoding)
+    try {
+      const parsed = new URL(url);
+      const raw = parsed.pathname.split('/').pop() || '';
+      if (raw) {
+        try {
+          return decodeURIComponent(raw);
+        } catch {
+          return raw;
+        }
+      }
+    } catch {
+      // Not a valid absolute URL — fall through to string parsing
+    }
+
+    const cleaned = String(url).split('#')[0].split('?')[0];
+    const name = cleaned.split('/').pop();
+    return name || `download_${Date.now()}`;
   }
 
   static isArchive(filename) {
