@@ -16,6 +16,77 @@ button {
   touch-action: manipulation;
 }
 
+/* Unlock (access key) screen */
+.unlock {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+.unlock-form {
+  background: white;
+  border-radius: 12px;
+  padding: 2rem;
+  width: 100%;
+  max-width: 380px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.unlock-form h1 {
+  color: #333;
+  text-align: center;
+  font-size: 1.5rem;
+}
+
+.unlock-form p {
+  color: #777;
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+.unlock-form input {
+  width: 100%;
+  padding: 0.75rem;
+  border: 2px solid #ddd;
+  border-radius: 6px;
+  font-size: 1rem;
+}
+
+.unlock-form input:focus {
+  outline: none;
+  border-color: #667eea;
+}
+
+.unlock-form button {
+  padding: 0.75rem;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 1rem;
+  cursor: pointer;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+}
+
+.unlock-form button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.unlock-error {
+  background: #ffebee;
+  color: #c62828;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+
 .App {
   min-height: 100vh;
 }

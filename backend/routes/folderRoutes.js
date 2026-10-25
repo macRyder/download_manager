@@ -13,7 +13,7 @@ function createFolderRoutes(baseDir, sseService, logger) {
       const result = FileUtils.getFolderStructure(baseDir, basePath);
       res.json(result);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.status(400).json({ error: error.message });
     }
   });
 
@@ -25,7 +25,7 @@ function createFolderRoutes(baseDir, sseService, logger) {
       const result = FileUtils.listDirectory(baseDir, basePath);
       res.json(result);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      res.status(400).json({ error: error.message });
     }
   });
 

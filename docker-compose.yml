@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     volumes:
       - redis_data:/data
-    command: redis-server --appendonly yes
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-dm_redis_secret}
 
   backend:
     build:
@@ -14,27 +14,38 @@ services:
     restart: unless-stopped
     depends_on:
       - redis
-    ports:
-      - "5000:5000"
+    # backend is reachable only via the frontend nginx proxy (internal Docker network)
     volumes:
       - /home/hp_server/media:/home/hp_server/media       # download target
       - backend_data:/app/data                             # SQLite DB
-      - ./backend/logs:/app/logs                             # log files (synced to host)
+      - ./backend/logs:/app/logs                           # log files (synced to host)
     environment:
       - NODE_ENV=production
       - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-dm_redis_secret}
+      - API_TOKEN=${API_TOKEN:-}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    user: "1000:1000"
+    mem_limit: 512m
+    cpus: 1.0
 
   frontend:
     build:
       context: ./frontend
       args:
         VITE_API_BASE: /api
+        VITE_AUTH_ENABLED: "true"
     container_name: dm_frontend
     restart: unless-stopped
     depends_on:
       - backend
     ports:
       - "3000:80"
+    mem_limit: 256m
+    cpus: 0.5
 
 volumes:
   redis_data:

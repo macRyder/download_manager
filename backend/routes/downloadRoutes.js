@@ -15,7 +15,8 @@ function createDownloadRoutes(downloadManager) {
       const result = downloadManager.createDownload(url, folder, connections, name);
       res.json({ success: true, ...result });
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      // createDownload throws on invalid URL/folder/connections (client error)
+      res.status(400).json({ error: error.message });
     }
   });
 
@@ -27,8 +28,8 @@ function createDownloadRoutes(downloadManager) {
 
   // Get download history from DB
   router.get('/history', (req, res) => {
-    const limit = parseInt(req.query.limit) || 100;
-    const offset = parseInt(req.query.offset) || 0;
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
     res.json(downloadManager.getHistory(limit, offset));
   });
 

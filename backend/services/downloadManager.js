@@ -20,17 +20,82 @@ class DownloadManager {
   }
 
   /**
+   * Validate a download URL. Returns an error string, or null if valid.
+   * Enforces http/https only, rejects control characters, and blocks
+   * private/loopback/link-local/reserved hosts (SSRF guard).
+   */
+  static validateUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return 'URL is required';
+    if (/[\r\n\x00-\x1f]/.test(url)) return 'URL contains invalid characters';
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return 'Invalid URL';
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'Only http/https URLs are allowed';
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (DownloadManager.isPrivateHost(host)) {
+      return 'URL host is not allowed';
+    }
+    return null;
+  }
+
+  static isPrivateHost(host) {
+    if (!host) return true;
+    if (host === 'localhost' || host.endsWith('.localhost')) return true;
+    if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.home.arpa') || host.endsWith('.lan')) return true;
+
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+      const [a, b] = host.split('.').map(Number);
+      if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+      if (a === 169 && b === 254) return true;           // link-local
+      if (a === 172 && b >= 16 && b <= 31) return true;  // private
+      if (a === 192 && b === 168) return true;           // private
+    }
+
+    if (host.includes(':')) {
+      const h = host.toLowerCase();
+      if (h === '::' || h === '::1') return true;
+      if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
+      if (h.startsWith('::ffff:')) return DownloadManager.isPrivateHost(h.slice(7));
+    }
+    return false;
+  }
+
+  /**
    * Enqueue a download. Creates the download info, stores it as 'queued',
    * and adds a job to BullMQ. The worker will call processDownload().
    */
   createDownload(url, folder, connections, name = '') {
+    // Validate URL (protocol + SSRF guard)
+    const urlError = DownloadManager.validateUrl(url);
+    if (urlError) {
+      throw new Error(urlError);
+    }
+
+    // Validate folder stays within the base download directory
+    let safeFolder = '';
+    if (folder) {
+      safeFolder = path.relative(this.baseDir, FileUtils.resolveWithin(this.baseDir, folder));
+    }
+
+    // Clamp connections to a sane range
+    const parsedConnections = parseInt(connections, 10);
+    const conn = Number.isFinite(parsedConnections) && parsedConnections >= 1
+      ? Math.min(parsedConnections, 16)
+      : this.config.DEFAULT_CONNECTIONS;
+
     const downloadId = uuidv4();
     const filename = FileUtils.extractFilename(url);
 
     const downloadInfo = {
       id: downloadId,
       url,
-      folder,
+      folder: safeFolder,
       filename,
       name: name || filename,
       status: 'queued',
@@ -41,12 +106,12 @@ class DownloadManager {
       eta: '-',
       startTime: Date.now(),
       method: 'aria2c',
-      connections: connections || this.config.DEFAULT_CONNECTIONS,
+      connections: conn,
     };
 
     this.downloads.set(downloadId, downloadInfo);
     this.logger.download('download_queued', {
-      id: downloadId, url, folder, name: downloadInfo.name, connections
+      id: downloadId, url, folder: safeFolder, name: downloadInfo.name, connections: conn
     });
 
     // Broadcast queued state to frontend
@@ -59,8 +124,8 @@ class DownloadManager {
     this.queueService.addDownload({
       downloadId,
       url,
-      folder,
-      connections: downloadInfo.connections,
+      folder: safeFolder,
+      connections: conn,
       name,
     }).then((jobId) => {
       downloadInfo.jobId = jobId;
@@ -108,7 +173,7 @@ class DownloadManager {
 
       // Prepare download path — download directly into the selected folder.
       // The display name is purely cosmetic and does not create a subfolder.
-      const downloadPath = path.join(this.baseDir, folder || '');
+      const downloadPath = FileUtils.resolveWithin(this.baseDir, folder || '');
       FileUtils.ensureDirectory(downloadPath);
       downloadInfo.downloadPath = downloadPath;
 

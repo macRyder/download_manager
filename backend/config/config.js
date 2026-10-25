@@ -11,10 +11,20 @@ module.exports = {
   redis: {
     host: process.env.REDIS_HOST || '127.0.0.1',
     port: parseInt(process.env.REDIS_PORT || '6379'),
+    password: process.env.REDIS_PASSWORD || undefined,
   },
   queue: {
     concurrency: 3,     // max simultaneous downloads
     retries: 3,          // retry failed downloads up to 3 times
     retryDelay: 5000,    // initial backoff 5s (exponential: 5s, 10s, 20s)
   },
+  // Shared secret required for all /api routes (except /api/health).
+  // Empty string = auth disabled (local development only).
+  API_TOKEN: process.env.API_TOKEN || '',
+  // Comma-separated list of origins allowed for cross-origin requests.
+  // Empty = no cross-origin access (same-origin via the nginx proxy works).
+  ALLOWED_ORIGINS: (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
 };

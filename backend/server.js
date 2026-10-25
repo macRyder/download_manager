@@ -15,8 +15,31 @@ const createDownloadRoutes = require('./routes/downloadRoutes.js');
 
 const app = express();
 
-// Middleware
-app.use(cors());
+// Security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
+// CORS: only configured origins are allowed; same-origin (via nginx) needs none.
+app.use(cors({
+  origin: config.ALLOWED_ORIGINS.length ? config.ALLOWED_ORIGINS : false,
+}));
+
+// Authentication middleware. Requires API_TOKEN (Bearer header or ?token= for SSE).
+// Disabled when API_TOKEN is unset (local development only).
+function auth(req, res, next) {
+  if (!config.API_TOKEN) return next();
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ')
+    ? header.slice(7)
+    : (req.query.token || '');
+  if (token === config.API_TOKEN) return next();
+  res.status(401).json({ error: 'Unauthorized' });
+}
+
 app.use(bodyParser.json());
 
 // Initialize services
@@ -46,15 +69,16 @@ const queueService = new QueueService(
 downloadManager.setQueueService(queueService);
 
 // SSE endpoint — clients connect here for real-time updates
-app.get('/api/events', (req, res) => {
+// (auth via query token, since EventSource cannot set headers)
+app.get('/api/events', auth, (req, res) => {
   sseService.addClient(req, res);
 });
 
 // Routes
-app.use('/api/folders', createFolderRoutes(config.BASE_DOWNLOAD_DIR, sseService, logger));
-app.use('/api/download', createDownloadRoutes(downloadManager));
+app.use('/api/folders', auth, createFolderRoutes(config.BASE_DOWNLOAD_DIR, sseService, logger));
+app.use('/api/download', auth, createDownloadRoutes(downloadManager));
 
-// Health check
+// Health check (minimal, open for monitoring)
 app.get('/api/health', async (req, res) => {
   const queueStatus = await downloadManager.getQueueStatus();
   res.json({
@@ -84,4 +108,5 @@ app.listen(config.PORT, '0.0.0.0', () => {
   console.log(`Logs: ${logDir}`);
   console.log(`Queue: concurrency=${config.queue.concurrency}, retries=${config.queue.retries}`);
   console.log(`Base download directory: ${config.BASE_DOWNLOAD_DIR}`);
+  console.log(`Auth: ${config.API_TOKEN ? 'enabled' : 'DISABLED'}`);
 });
