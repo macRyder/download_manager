@@ -1,12 +1,9 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App.jsx'
-import Unlock from './Unlock.jsx'
+import Root from './Root.jsx'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <Unlock>
-      <App />
-    </Unlock>
+    <Root />
   </StrictMode>,
 )

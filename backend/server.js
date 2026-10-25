@@ -4,6 +4,7 @@ const bodyParser = require('body-parser');
 const path = require('path');
 const fs = require('fs');
 
+const { jwtVerify, createRemoteJWKSet } = require('jose');
 const config = require('./config/config.js');
 const Logger = require('./services/logger.js');
 const DatabaseService = require('./services/database.js');
@@ -28,16 +29,28 @@ app.use(cors({
   origin: config.ALLOWED_ORIGINS.length ? config.ALLOWED_ORIGINS : false,
 }));
 
-// Authentication middleware. Requires API_TOKEN (Bearer header or ?token= for SSE).
-// Disabled when API_TOKEN is unset (local development only).
-function auth(req, res, next) {
-  if (!config.API_TOKEN) return next();
+// OIDC (Authentik) access-token validation. Disabled when OIDC_ISSUER is unset
+// (local development only). Accepts the token via Bearer header or ?token= (SSE).
+const jwks = config.OIDC_JWKS_URI
+  ? createRemoteJWKSet(new URL(config.OIDC_JWKS_URI))
+  : null;
+
+async function auth(req, res, next) {
+  if (!config.OIDC_ISSUER) return next();
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ')
     ? header.slice(7)
     : (req.query.token || '');
-  if (token === config.API_TOKEN) return next();
-  res.status(401).json({ error: 'Unauthorized' });
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    await jwtVerify(token, jwks, {
+      issuer: config.OIDC_ISSUER,
+      audience: config.OIDC_AUDIENCE,
+    });
+    next();
+  } catch (err) {
+    res.status(401).json({ error: 'Unauthorized' });
+  }
 }
 
 app.use(bodyParser.json());
@@ -108,5 +121,5 @@ app.listen(config.PORT, '0.0.0.0', () => {
   console.log(`Logs: ${logDir}`);
   console.log(`Queue: concurrency=${config.queue.concurrency}, retries=${config.queue.retries}`);
   console.log(`Base download directory: ${config.BASE_DOWNLOAD_DIR}`);
-  console.log(`Auth: ${config.API_TOKEN ? 'enabled' : 'DISABLED'}`);
+  console.log(`Auth: ${config.OIDC_ISSUER ? 'OIDC (Authentik)' : 'DISABLED'}`);
 });

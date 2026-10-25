@@ -18,9 +18,10 @@ module.exports = {
     retries: 3,          // retry failed downloads up to 3 times
     retryDelay: 5000,    // initial backoff 5s (exponential: 5s, 10s, 20s)
   },
-  // Shared secret required for all /api routes (except /api/health).
-  // Empty string = auth disabled (local development only).
-  API_TOKEN: process.env.API_TOKEN || '',
+  // OIDC (Authentik) configuration. When OIDC_ISSUER is empty, auth is disabled.
+  OIDC_ISSUER: process.env.OIDC_ISSUER || '',
+  OIDC_AUDIENCE: process.env.OIDC_AUDIENCE || '',
+  OIDC_JWKS_URI: process.env.OIDC_JWKS_URI || '',
   // Comma-separated list of origins allowed for cross-origin requests.
   // Empty = no cross-origin access (same-origin via the nginx proxy works).
   ALLOWED_ORIGINS: (process.env.ALLOWED_ORIGINS || '')

@@ -23,7 +23,9 @@ services:
       - NODE_ENV=production
       - REDIS_HOST=redis
       - REDIS_PASSWORD=${REDIS_PASSWORD:-dm_redis_secret}
-      - API_TOKEN=${API_TOKEN:-}
+      - OIDC_ISSUER=http://192.168.1.10:9000/application/o/download-manager/
+      - OIDC_AUDIENCE=coIZ1Ad7eHAl71BSbmMtdEPWKoT1kTLHBlf7zYR8
+      - OIDC_JWKS_URI=http://192.168.1.10:9000/application/o/download-manager/jwks/
     cap_drop:
       - ALL
     security_opt:
@@ -38,6 +40,8 @@ services:
       args:
         VITE_API_BASE: /api
         VITE_AUTH_ENABLED: "true"
+        VITE_OIDC_BASE: http://192.168.1.10:9000
+        VITE_OIDC_CLIENT_ID: coIZ1Ad7eHAl71BSbmMtdEPWKoT1kTLHBlf7zYR8
     container_name: dm_frontend
     restart: unless-stopped
     depends_on:
