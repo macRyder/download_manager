@@ -58,7 +58,9 @@ cd backend && npm test   # needs aria2c and tar; uses temporary folders only
 - **`services/database.js`** — SQLite persistence via `better-sqlite3`. Stores completed/failed/cancelled downloads. WAL mode for performance.
 - **`services/logger.js`** — File-based logging to `logs/app.log` and `logs/downloads.log`.
 - **`routes/downloadRoutes.js`** — POST (start/enqueue), GET (list all active+history), POST `/:id/retry` (retry failed), DELETE by ID (cancel). History sub-routes: GET `/history`, DELETE `/history/:id`, DELETE `/history`.
-- **`routes/folderRoutes.js`** — Folder tree, directory listing, create, delete, rename, move.
+- **`routes/folderRoutes.js`** — Folder tree, directory listing, create, delete, rename, move, extract. Every change goes through `folderPolicy` and is refused while a download writes there.
+- **`services/folderPolicy.js`** — Protects folders other apps use. Set `KEEP_FOLDERS` and `READ_ONLY_FOLDERS` in `docker-compose.yml`.
+- **`services/extractionService.js`** — Runs extractions and remembers them for 10 minutes, so reconnecting pages can catch up.
 - **`utils/fileUtils.js`** — All filesystem operations scoped to `BASE_DOWNLOAD_DIR`.
 - **`config/config.js`** — Port, base download directory, Redis connection, queue settings (concurrency, retries, backoff delay).
 
@@ -70,7 +72,7 @@ The event stream is opened with a single-use ticket from POST `/api/events/ticke
 - **`App.jsx`** — Routes: `/downloads`, `/files?path=...`.
 - **`components/AppShell.jsx`** — Navigation (sidebar, or bottom bar on phones). Holds the downloads, extractions and disk space state so it survives page changes; pages read it with `useOutletContext()`.
 - **`pages/`** — One component per route.
-- **`index.css`** — Design tokens for the light and dark themes, exposed as Tailwind classes (`bg-surface`, `text-muted-foreground`, ...). Use these, never raw colours. `styles/` holds older styles that go away with the "Manage files" window.
+- **`index.css`** — Design tokens for the light and dark themes, exposed as Tailwind classes (`bg-surface`, `text-muted-foreground`, ...). Use these, never raw colours.
 - **`components/ui/`** — Shared controls. Icons come from `lucide-react`; `@/` is an alias for `src/`.
 - **`hooks/useDownloads.js`** — Core hook: loads the list, reloads it whenever the live connection reopens, applies server events, provides `startDownload`, `cancelDownload`, `retryDownload`, `removeDownload`.
 - **`services/events.js`** — The one SSE connection shared by the whole app: tickets, reconnects, heartbeat watchdog.
@@ -78,7 +80,8 @@ The event stream is opened with a single-use ticket from POST `/api/events/ticke
 - **`services/api.js`** — Centralized axios client. Uses `VITE_API_BASE` env var. All API calls go through here.
 - **`components/downloads/`** — Download rows, the Add download dialog and its folder picker.
 - **`lib/downloads.js`** — Filters, sorting, search, and formatting of aria2c's figures.
-- **`components/FolderPickerModal.jsx`** — Older "Manage files" window opened from the Files page (rename, move, delete, extract). To be replaced by actions on the page itself.
+- **`components/files/`** — File rows and the rename and move dialogs. `components/FolderPicker.jsx` is shared with Add download.
+- **`components/ActivityTray.jsx`** — Extraction progress, shown over every page.
 
 ### API URL Configuration
 - **Local dev**: Vite forwards `/api` to `DEV_API_TARGET` (default `http://localhost:5000`).

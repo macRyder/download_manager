@@ -6,6 +6,9 @@ const os = require('os');
 const path = require('path');
 const FileUtils = require('../utils/fileUtils');
 const TicketService = require('../services/ticketService');
+const FolderPolicy = require('../services/folderPolicy');
+const ExtractionService = require('../services/extractionService');
+const DownloadManager = require('../services/downloadManager');
 
 let dir;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-test-')); });
@@ -55,4 +58,97 @@ test('an event ticket works once and expires', () => {
   assert.equal(tickets.redeem(undefined), false);
   const expired = new TicketService(-1);
   assert.equal(expired.redeem(expired.issue()), false);
+});
+
+test('the main download folder cannot be deleted, renamed or moved', () => {
+  fs.writeFileSync(path.join(dir, 'keep.txt'), 'x');
+  fs.mkdirSync(path.join(dir, 'sub'));
+  for (const root of ['.', './', 'sub/..']) {
+    assert.throws(() => FileUtils.deleteItem(dir, root), /main download folder/);
+    assert.throws(() => FileUtils.renameItem(dir, root, 'other'), /main download folder/);
+    assert.throws(() => FileUtils.moveItem(dir, root, 'sub'), /main download folder/);
+  }
+  assert.ok(fs.existsSync(path.join(dir, 'keep.txt')));
+});
+
+test('a folder cannot be moved into itself', () => {
+  fs.mkdirSync(path.join(dir, 'a', 'b'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'ab'));
+  assert.throws(() => FileUtils.moveItem(dir, 'a', 'a'), /into itself/);
+  assert.throws(() => FileUtils.moveItem(dir, 'a', 'a/b'), /into itself/);
+  assert.equal(FileUtils.moveItem(dir, 'a', 'ab'), path.join('ab', 'a')); // similar name is fine
+});
+
+test('deleting a link to a folder leaves the folder alone', () => {
+  fs.mkdirSync(path.join(dir, 'real'));
+  fs.writeFileSync(path.join(dir, 'real', 'keep.txt'), 'x');
+  fs.symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'));
+  FileUtils.deleteItem(dir, 'link');
+  assert.ok(!fs.existsSync(path.join(dir, 'link')));
+  assert.ok(fs.existsSync(path.join(dir, 'real', 'keep.txt')));
+});
+
+test('files and folders used by a running download are recognised', () => {
+  const manager = new DownloadManager(dir, {}, {}, {}, {});
+  const add = (id, d) => manager.downloads.set(id, d);
+  add('1', { downloadPath: path.join(dir, 'films/new'), outputPath: path.join(dir, 'films/new/a.mkv') });
+  add('2', { status: 'queued', folder: 'music' }); // not started: nothing on disk yet
+  add('3', { cancelled: true, downloadPath: path.join(dir, 'old') });
+  for (const used of ['films', 'films/new', 'films/new/a.mkv', 'films/new/a.mkv.aria2']) {
+    assert.equal(manager.isPathInUse(used), true, used);
+  }
+  for (const free of ['film', 'films/new/b.mkv', 'films/other', 'music', 'old']) {
+    assert.equal(manager.isPathInUse(free), false, free);
+  }
+});
+
+test('extractions are listed while running and after they end, then forgotten', async () => {
+  const events = [];
+  const service = new ExtractionService(dir, { broadcast: (e) => events.push(e) }, { sse() {}, sseError() {} }, 200);
+  const ended = async () => {
+    while (service.list().some((e) => e.status === 'extracting')) await new Promise((r) => setTimeout(r, 10));
+  };
+  fs.mkdirSync(path.join(dir, 'in'));
+  fs.writeFileSync(path.join(dir, 'in', 'a.txt'), 'a');
+  execFileSync('tar', ['-czf', path.join(dir, 'in', 'good.tar.gz'), '-C', path.join(dir, 'in'), 'a.txt']);
+  fs.writeFileSync(path.join(dir, 'bad.zip'), 'broken');
+
+  assert.throws(() => service.start('in/a.txt'), /not a supported/);
+  service.start('in/good.tar.gz');
+  assert.equal(service.list()[0].status, 'extracting');
+  service.start('bad.zip');
+  await ended();
+
+  const [good, bad] = service.list();
+  assert.equal(good.status, 'complete');
+  assert.equal(good.outputPath, path.join('in', 'good'));
+  assert.equal(good.fileCount, 1);
+  assert.equal(bad.status, 'failed');
+  assert.ok(bad.error);
+  assert.ok(events.some((e) => e.type === 'extraction_failed' && e.extraction.id === bad.id));
+  assert.throws(() => service.start('in/good.tar.gz'), /already exists/);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(service.list(), []);
+});
+
+test('folders of other apps are protected', () => {
+  for (const d of ['photos/library', 'movies/new', 'nested/photos', 'photos-old']) {
+    fs.mkdirSync(path.join(dir, d), { recursive: true });
+  }
+  fs.symlinkSync(path.join(dir, 'photos'), path.join(dir, 'link'));
+  const policy = new FolderPolicy(dir, { keep: ['movies'], readOnly: ['photos', 'nested/photos'] });
+
+  for (const p of ['photos', 'photos/', './photos', 'movies/../photos', 'photos/library', 'photos/library/a.jpg',
+    'movies', 'nested', 'nested/photos', 'link/library']) {
+    assert.equal(policy.canChange(p), false, p);
+  }
+  for (const p of ['movies/new', 'movies/a.mkv', 'photos-old', 'other.zip', 'link']) {
+    assert.equal(policy.canChange(p), true, p);
+  }
+  for (const p of ['photos', 'photos/library', 'photos/not/there/yet', 'link/library']) {
+    assert.equal(policy.canAddTo(p), false, p);
+  }
+  for (const p of ['', undefined, 'movies', 'movies/new', 'photos-old']) {
+    assert.equal(policy.canAddTo(p), true, String(p));
+  }
 });

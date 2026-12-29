@@ -60,6 +60,7 @@ export const folderApi = {
     client.post('/folders/rename', { itemPath, newName }),
   move: (sourcePath, destinationPath) =>
     client.post('/folders/move', { sourcePath, destinationPath }),
+  getExtractions: () => client.get('/folders/extractions').then(r => r.data),
   extract: (itemPath) =>
     client.post('/folders/extract', { itemPath }),
 };

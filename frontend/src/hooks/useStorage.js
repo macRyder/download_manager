@@ -4,6 +4,7 @@ import { useServerEvents } from './useServerEvents';
 
 const CHANGES_SPACE = [
   'connected', 'download_started', 'download_complete', 'download_cancelled', 'extraction_complete',
+  'files_changed',
 ];
 
 /** Free and total disk space, or null until known. Only informative, so errors are ignored. */

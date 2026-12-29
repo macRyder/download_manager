@@ -23,12 +23,13 @@ const ARIA2_ERRORS = {
 };
 
 class DownloadManager {
-  constructor(baseDir, sseService, config, databaseService, logger) {
+  constructor(baseDir, sseService, config, databaseService, logger, folderPolicy = null) {
     this.baseDir = baseDir;
     this.sse = sseService;
     this.config = config;
     this.db = databaseService;
     this.logger = logger;
+    this.folderPolicy = folderPolicy;
     // Unfinished downloads only. Finished ones live in the database.
     this.downloads = new Map();
     // Cancelled while queued: the worker must skip these if it still gets the job
@@ -142,6 +143,8 @@ class DownloadManager {
     if (folder) {
       safeFolder = path.relative(this.baseDir, FileUtils.resolveWithin(this.baseDir, folder));
     }
+
+    this.folderPolicy?.assertCanAddTo(safeFolder);
 
     // Clamp connections to a sane range
     const parsedConnections = parseInt(connections, 10);
@@ -631,6 +634,17 @@ class DownloadManager {
         this.logger.error('Failed to delete download file', { path: target, error: e.message });
       }
     }
+  }
+
+  /** True if a started download is writing to this file, or somewhere inside this folder. */
+  isPathInUse(itemPath) {
+    const target = path.resolve(this.baseDir, itemPath);
+    return [...this.downloads.values()].some((d) => {
+      if (!d.downloadPath || d.cancelled) return false;
+      const insideFolder = d.downloadPath === target || d.downloadPath.startsWith(target + path.sep);
+      const isFile = d.outputPath && [d.outputPath, `${d.outputPath}.aria2`].includes(target);
+      return insideFolder || Boolean(isFile);
+    });
   }
 
   /** Stop aria2c cleanly so partial files can be resumed after a restart. */

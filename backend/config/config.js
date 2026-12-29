@@ -1,3 +1,5 @@
+const list = (value) => (value || '').split(',').map((s) => s.trim()).filter(Boolean);
+
 module.exports = {
   PORT: 5000,
   BASE_DOWNLOAD_DIR: '/home/hp_server/media',
@@ -24,8 +26,8 @@ module.exports = {
   OIDC_JWKS_URI: process.env.OIDC_JWKS_URI || '',
   // Comma-separated list of origins allowed for cross-origin requests.
   // Empty = no cross-origin access (same-origin via the nginx proxy works).
-  ALLOWED_ORIGINS: (process.env.ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean),
+  ALLOWED_ORIGINS: list(process.env.ALLOWED_ORIGINS),
+  // Folders other apps depend on, relative to BASE_DOWNLOAD_DIR (see folderPolicy.js)
+  KEEP_FOLDERS: list(process.env.KEEP_FOLDERS),
+  READ_ONLY_FOLDERS: list(process.env.READ_ONLY_FOLDERS),
 };

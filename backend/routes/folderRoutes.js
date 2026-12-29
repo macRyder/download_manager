@@ -1,9 +1,20 @@
 const express = require('express');
-const { v4: uuidv4 } = require('uuid');
+const path = require('path');
 const FileUtils = require('../utils/fileUtils');
 
-function createFolderRoutes(baseDir, sseService, logger) {
+function createFolderRoutes(baseDir, { sseService, extractionService, downloadManager, folderPolicy }) {
   const router = express.Router();
+
+  // Tell every open page that folder contents changed
+  const filesChanged = () => sseService.broadcast({ type: 'files_changed' });
+
+  // Refuse protected folders, and files a running download is still writing
+  const assertCanChange = (itemPath) => {
+    folderPolicy.assertCanChange(itemPath);
+    if (downloadManager.isPathInUse(itemPath)) {
+      throw new Error('A download is still saving here. Wait for it to finish, or cancel it first.');
+    }
+  };
 
   // Get folder structure (only folders)
   router.get('/', (req, res) => {
@@ -11,7 +22,7 @@ function createFolderRoutes(baseDir, sseService, logger) {
 
     try {
       const result = FileUtils.getFolderStructure(baseDir, basePath);
-      res.json(result);
+      res.json({ ...result, readOnly: !folderPolicy.canAddTo(basePath) });
     } catch (error) {
       res.status(400).json({ error: error.message });
     }
@@ -22,8 +33,12 @@ function createFolderRoutes(baseDir, sseService, logger) {
     const basePath = req.query.path || '';
 
     try {
-      const result = await FileUtils.listDirectory(baseDir, basePath);
-      res.json(result);
+      const { items, currentPath } = await FileUtils.listDirectory(baseDir, basePath);
+      res.json({
+        currentPath,
+        readOnly: !folderPolicy.canAddTo(basePath),
+        items: items.map((item) => ({ ...item, isProtected: !folderPolicy.canChange(item.path) })),
+      });
     } catch (error) {
       res.status(400).json({ error: error.message });
     }
@@ -38,7 +53,9 @@ function createFolderRoutes(baseDir, sseService, logger) {
     }
 
     try {
+      folderPolicy.assertCanAddTo(parentPath);
       const newPath = FileUtils.createFolder(baseDir, folderName, parentPath);
+      filesChanged();
       res.json({ success: true, path: newPath });
     } catch (error) {
       res.status(400).json({ error: error.message });
@@ -54,7 +71,9 @@ function createFolderRoutes(baseDir, sseService, logger) {
     }
 
     try {
+      assertCanChange(itemPath);
       FileUtils.deleteItem(baseDir, itemPath);
+      filesChanged();
       res.json({ success: true });
     } catch (error) {
       res.status(400).json({ error: error.message });
@@ -70,7 +89,9 @@ function createFolderRoutes(baseDir, sseService, logger) {
     }
 
     try {
+      assertCanChange(itemPath);
       const newPath = FileUtils.renameItem(baseDir, itemPath, newName);
+      filesChanged();
       res.json({ success: true, newPath });
     } catch (error) {
       res.status(400).json({ error: error.message });
@@ -86,14 +107,17 @@ function createFolderRoutes(baseDir, sseService, logger) {
     }
 
     try {
+      assertCanChange(sourcePath);
+      folderPolicy.assertCanAddTo(destinationPath);
       const newPath = FileUtils.moveItem(baseDir, sourcePath, destinationPath || '');
+      filesChanged();
       res.json({ success: true, newPath });
     } catch (error) {
       res.status(400).json({ error: error.message });
     }
   });
 
-  // Extract archive file (async — responds immediately, broadcasts progress via SSE)
+  // Extract archive file (responds immediately; progress arrives as events)
   router.post('/extract', (req, res) => {
     const { itemPath } = req.body;
 
@@ -101,68 +125,18 @@ function createFolderRoutes(baseDir, sseService, logger) {
       return res.status(400).json({ error: 'Item path is required' });
     }
 
-    if (!FileUtils.isArchive(itemPath)) {
-      return res.status(400).json({ error: 'File is not a supported archive format' });
-    }
-
-    // Validate upfront before going async
     try {
-      FileUtils.prepareExtraction(baseDir, itemPath);
+      folderPolicy.assertCanAddTo(path.dirname(itemPath)); // extracts next to the archive
+      const { id, filename } = extractionService.start(itemPath);
+      res.json({ success: true, extractionId: id, filename });
     } catch (error) {
-      return res.status(400).json({ error: error.message });
+      res.status(400).json({ error: error.message });
     }
+  });
 
-    const extractionId = uuidv4();
-    const filename = itemPath.split('/').pop();
-
-    // Respond immediately
-    res.json({ success: true, extractionId, filename });
-
-    // Broadcast started
-    sseService.broadcast({
-      type: 'extraction_started',
-      extractionId,
-      filename,
-      itemPath,
-    });
-
-    logger.sse('extraction_started', { extractionId, filename, itemPath });
-
-    // Track last broadcast percent to throttle progress events
-    let lastBroadcastPercent = -1;
-
-    // Run extraction async
-    FileUtils.extractArchive(baseDir, itemPath, (percent, extracted, total) => {
-      // Throttle: only broadcast every 5% or at 100%
-      if (percent === 100 || percent - lastBroadcastPercent >= 5) {
-        lastBroadcastPercent = percent;
-        sseService.broadcast({
-          type: 'extraction_progress',
-          extractionId,
-          percent,
-          extracted,
-          total,
-        });
-      }
-    })
-      .then((result) => {
-        sseService.broadcast({
-          type: 'extraction_complete',
-          extractionId,
-          filename,
-          fileCount: result.fileCount,
-        });
-        logger.sse('extraction_complete', { extractionId, filename, fileCount: result.fileCount });
-      })
-      .catch((err) => {
-        sseService.broadcast({
-          type: 'extraction_failed',
-          extractionId,
-          filename,
-          error: err.message,
-        });
-        logger.sseError('extraction_failed', { extractionId, filename, error: err.message });
-      });
+  // Running and recently finished extractions
+  router.get('/extractions', (req, res) => {
+    res.json(extractionService.list());
   });
 
   return router;
