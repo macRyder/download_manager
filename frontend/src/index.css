@@ -1,8 +1,7 @@
-/* The older stylesheets sit in their own layer so Tailwind utilities win.
-   They go away as the screens are rebuilt. */
+/* The older stylesheet sits in its own layer so Tailwind utilities win.
+   It goes away when the folder window is rebuilt. */
 @layer theme, base, legacy, components, utilities;
 @import 'tailwindcss';
-@import './App.css' layer(legacy);
 @import './styles/FolderPickerModal.css' layer(legacy);
 @import '@fontsource/fira-sans/400.css';
 @import '@fontsource/fira-sans/500.css';
@@ -103,6 +102,14 @@
   button:disabled {
     cursor: not-allowed;
   }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(12px); }
 }
 
 /* Outside the layers on purpose: no component may remove the focus ring. */

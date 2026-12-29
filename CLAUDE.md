@@ -41,14 +41,14 @@ cd backend && npm test   # needs aria2c and tar; uses temporary folders only
 ## Architecture
 
 ### Data Flow
-1. User submits a URL via `DownloadForm` → POST `/api/download`
+1. User submits a URL via `AddDownloadDialog` → POST `/api/download`
 2. `DownloadManager.createDownload()` enqueues a job to BullMQ (status: `queued`)
 3. BullMQ worker picks up the job (max 3 concurrent) → spawns `aria2c` child process
 4. `DownloadManager` parses aria2c stdout for progress, broadcasts updates via `SSEService`
 5. Frontend `useDownloads` hook receives SSE events via `EventSource`, updates state
 6. On failure, BullMQ retries up to 3 times with exponential backoff (5s, 10s, 20s)
 7. On completion/failure/cancel, the download is persisted to SQLite
-8. `DownloadList` renders the current download status
+8. `DownloadsPage` renders the current download status
 
 ### Backend (`backend/`)
 - **`server.js`** — Express entry point. Mounts routes at `/api/download`, `/api/folders`, `/api/health`, `/api/events` (SSE). Initializes all services and wires up the queue.
@@ -70,15 +70,15 @@ The event stream is opened with a single-use ticket from POST `/api/events/ticke
 - **`App.jsx`** — Routes: `/downloads`, `/files?path=...`.
 - **`components/AppShell.jsx`** — Navigation (sidebar, or bottom bar on phones). Holds the downloads, extractions and disk space state so it survives page changes; pages read it with `useOutletContext()`.
 - **`pages/`** — One component per route.
-- **`index.css`** — Design tokens for the light and dark themes, exposed as Tailwind classes (`bg-surface`, `text-muted-foreground`, ...). Use these, never raw colours. `App.css` and `styles/` are older styles that go away as screens are rebuilt.
+- **`index.css`** — Design tokens for the light and dark themes, exposed as Tailwind classes (`bg-surface`, `text-muted-foreground`, ...). Use these, never raw colours. `styles/` holds older styles that go away with the "Manage files" window.
 - **`components/ui/`** — Shared controls. Icons come from `lucide-react`; `@/` is an alias for `src/`.
 - **`hooks/useDownloads.js`** — Core hook: loads the list, reloads it whenever the live connection reopens, applies server events, provides `startDownload`, `cancelDownload`, `retryDownload`, `removeDownload`.
 - **`services/events.js`** — The one SSE connection shared by the whole app: tickets, reconnects, heartbeat watchdog.
 - **`hooks/useServerEvents.js`** — React hooks for server events and connection status.
 - **`services/api.js`** — Centralized axios client. Uses `VITE_API_BASE` env var. All API calls go through here.
-- **`components/DownloadForm.jsx`** — URL input, optional display name, connections count, folder selector.
-- **`components/DownloadList.jsx`** — Renders download cards with progress bars, speed, ETA, status badges (queued/downloading/retrying/completed/failed/cancelled), cancel/retry/remove buttons.
-- **`components/FolderPickerModal.jsx`** — Modal for browsing the server's folder tree. Supports create, rename, delete, and move operations.
+- **`components/downloads/`** — Download rows, the Add download dialog and its folder picker.
+- **`lib/downloads.js`** — Filters, sorting, search, and formatting of aria2c's figures.
+- **`components/FolderPickerModal.jsx`** — Older "Manage files" window opened from the Files page (rename, move, delete, extract). To be replaced by actions on the page itself.
 
 ### API URL Configuration
 - **Local dev**: Vite forwards `/api` to `DEV_API_TARGET` (default `http://localhost:5000`).

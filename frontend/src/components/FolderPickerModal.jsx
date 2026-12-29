@@ -61,11 +61,6 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
     onSelectFolder(folderPath);
   };
 
-  const handleSelectCurrentFolder = (e) => {
-    e.preventDefault();
-    onClose();
-  };
-
   const handleCreateFolder = async (e) => {
     e.preventDefault();
     if (newFolderName.trim()) {
@@ -164,7 +159,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
     <div className="modal-overlay" onClick={onClose}>
       <div className="folder-picker-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="picker-header">
-          <h2>Manage & Select Folder</h2>
+          <h2>Manage files</h2>
           <button className="close-btn" onClick={onClose} aria-label="Close">&times;</button>
         </div>
 
@@ -376,11 +371,8 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
         )}
 
         <div className="picker-footer">
-          <button className="btn-secondary" onClick={onClose}>
-            Close
-          </button>
-          <button className="btn-primary" onClick={handleSelectCurrentFolder}>
-            Save to "{currentFolder || 'Root'}"
+          <button className="btn-primary" onClick={onClose}>
+            Done
           </button>
         </div>
       </div>
