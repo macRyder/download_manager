@@ -46,6 +46,18 @@ class FileUtils {
     return cleaned || `download_${Date.now()}`;
   }
 
+  /**
+   * Resolve an existing item that is about to be deleted, renamed or moved.
+   * The download folder itself (for example ".") is refused.
+   */
+  static resolveItem(basePath, itemPath) {
+    const full = FileUtils.resolveExistingWithin(basePath, itemPath);
+    if (full === path.resolve(basePath)) {
+      throw new Error('The main download folder cannot be changed');
+    }
+    return full;
+  }
+
   static getFolderStructure(basePath, relativePath = '') {
     const fullPath = FileUtils.resolveExistingWithin(basePath, relativePath);
     try {
@@ -98,8 +110,8 @@ class FileUtils {
   }
 
   static deleteItem(basePath, itemPath) {
-    const fullPath = FileUtils.resolveExistingWithin(basePath, itemPath);
-    if (fs.statSync(fullPath).isDirectory()) {
+    const fullPath = FileUtils.resolveItem(basePath, itemPath);
+    if (fs.lstatSync(fullPath).isDirectory()) {
       fs.rmSync(fullPath, { recursive: true, force: true });
     } else {
       fs.unlinkSync(fullPath);
@@ -108,7 +120,7 @@ class FileUtils {
 
   static renameItem(basePath, itemPath, newName) {
     const baseAbs = path.resolve(basePath);
-    const fullPath = FileUtils.resolveExistingWithin(baseAbs, itemPath);
+    const fullPath = FileUtils.resolveItem(baseAbs, itemPath);
     if (!newName || /[\\/]/.test(newName) || newName === '.' || newName === '..') {
       throw new Error('Invalid new name');
     }
@@ -123,11 +135,14 @@ class FileUtils {
   }
 
   static moveItem(basePath, sourcePath, destinationPath) {
-    const fullSourcePath = FileUtils.resolveExistingWithin(basePath, sourcePath);
+    const fullSourcePath = FileUtils.resolveItem(basePath, sourcePath);
     const fullDestPath = FileUtils.resolveWithin(basePath, destinationPath || '');
     const itemName = path.basename(fullSourcePath);
     const finalDestPath = path.join(fullDestPath, itemName);
 
+    if (fullDestPath === fullSourcePath || fullDestPath.startsWith(fullSourcePath + path.sep)) {
+      throw new Error('A folder cannot be moved into itself');
+    }
     if (!fs.existsSync(fullDestPath) || !fs.statSync(fullDestPath).isDirectory()) {
       throw new Error('Destination folder does not exist');
     }

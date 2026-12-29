@@ -12,6 +12,8 @@ const TicketService = require('./services/ticketService.js');
 const SSEService = require('./services/sseService.js');
 const QueueService = require('./services/queueService.js');
 const DownloadManager = require('./services/downloadManager.js');
+const FolderPolicy = require('./services/folderPolicy.js');
+const ExtractionService = require('./services/extractionService.js');
 const createFolderRoutes = require('./routes/folderRoutes.js');
 const createDownloadRoutes = require('./routes/downloadRoutes.js');
 
@@ -62,13 +64,19 @@ const dbPath = path.join(__dirname, 'data', 'downloads.db');
 fs.mkdirSync(path.join(__dirname, 'data'), { recursive: true });
 const databaseService = new DatabaseService(dbPath);
 
+const folderPolicy = new FolderPolicy(config.BASE_DOWNLOAD_DIR, {
+  keep: config.KEEP_FOLDERS,
+  readOnly: config.READ_ONLY_FOLDERS,
+});
+
 const sseService = new SSEService(logger);
 const downloadManager = new DownloadManager(
   config.BASE_DOWNLOAD_DIR,
   sseService,
   config,
   databaseService,
-  logger
+  logger,
+  folderPolicy
 );
 
 // Initialize queue — worker calls downloadManager.processDownload()
@@ -111,7 +119,12 @@ app.get('/api/storage', auth, async (req, res) => {
 });
 
 // Routes
-app.use('/api/folders', auth, createFolderRoutes(config.BASE_DOWNLOAD_DIR, sseService, logger));
+app.use('/api/folders', auth, createFolderRoutes(config.BASE_DOWNLOAD_DIR, {
+  sseService,
+  downloadManager,
+  folderPolicy,
+  extractionService: new ExtractionService(config.BASE_DOWNLOAD_DIR, sseService, logger),
+}));
 app.use('/api/download', auth, createDownloadRoutes(downloadManager));
 
 // Health check (minimal, open for monitoring)

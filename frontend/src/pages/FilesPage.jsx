@@ -1,17 +1,23 @@
-import { Fragment, useEffect, useState } from 'react';
-import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router';
-import { ChevronRight, File, FileArchive, Folder, FolderOpen } from 'lucide-react';
-import FolderPickerModal from '@/components/FolderPickerModal';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Link, useOutletContext, useSearchParams } from 'react-router';
+import { ChevronRight, FolderOpen, FolderPlus, Lock } from 'lucide-react';
+import { toast } from 'sonner';
+import ConfirmDialog from '@/components/ConfirmDialog';
+import FileRow from '@/components/files/FileRow';
+import MoveDialog from '@/components/files/MoveDialog';
+import NameDialog from '@/components/files/NameDialog';
 import Notice from '@/components/Notice';
 import PageHeader from '@/components/PageHeader';
 import StorageMeter from '@/components/StorageMeter';
 import { Button } from '@/components/ui/button';
 import { useServerEvents } from '@/hooks/useServerEvents';
-import { folderLink, isArchive } from '@/lib/files';
-import { formatBytes, formatDate, formatDateTime } from '@/lib/format';
+import { folderLink } from '@/lib/files';
 import { folderApi, getErrorMessage } from '@/services/api';
 
-const CHANGES_FILES = ['connected', 'download_complete', 'download_cancelled', 'extraction_complete'];
+const CHANGES_FILES = [
+  'connected', 'files_changed', 'download_started', 'download_complete', 'extraction_started',
+  'extraction_complete', 'extraction_failed',
+];
 
 function Breadcrumbs({ path }) {
   const names = path.split('/').filter(Boolean);
@@ -48,78 +54,115 @@ function Breadcrumbs({ path }) {
   );
 }
 
-function ItemRow({ item }) {
-  const Icon = item.isDirectory ? Folder : isArchive(item.name) ? FileArchive : File;
-  const content = (
-    <>
-      <Icon
-        className={`size-5 shrink-0 ${item.isDirectory ? 'text-primary' : 'text-muted-foreground'}`}
-        aria-hidden="true"
-      />
-      <span className="min-w-0 flex-1 wrap-anywhere">
-        {item.name}
-        <span className="block text-sm text-muted-foreground sm:hidden">
-          {[formatBytes(item.size), formatDate(item.modifiedAt)].filter(Boolean).join(' · ')}
-        </span>
-      </span>
-      <span className="hidden w-24 text-right font-mono text-sm text-muted-foreground sm:block">
-        {formatBytes(item.size)}
-      </span>
-      <time
-        className="hidden w-28 text-right text-sm text-muted-foreground sm:block"
-        dateTime={item.modifiedAt ? new Date(item.modifiedAt).toISOString() : undefined}
-        title={formatDateTime(item.modifiedAt)}
-      >
-        {formatDate(item.modifiedAt)}
-      </time>
-    </>
-  );
-  const row = 'flex min-h-12 items-center gap-3 px-4 py-2';
-  return (
-    <li className="border-b border-border last:border-b-0">
-      {item.isDirectory ? (
-        <Link to={folderLink(item.path)} className={`${row} transition-colors duration-150 hover:bg-muted focus-visible:-outline-offset-2`}>
-          {content}
-        </Link>
-      ) : (
-        <div className={row}>{content}</div>
-      )}
-    </li>
-  );
-}
-
 export default function FilesPage() {
-  const { storage, extractions } = useOutletContext();
-  const navigate = useNavigate();
-  const [isManaging, setIsManaging] = useState(false);
+  const { storage, extractions: { extractions } } = useOutletContext();
   const [params] = useSearchParams();
   const path = params.get('path') || '';
   // Remembers which folder it belongs to, so a slow answer never shows in another folder
   const [result, setResult] = useState({ path: null });
   const [version, setVersion] = useState(0);
   const refresh = () => setVersion(v => v + 1);
+  // After an action that removes its own row: the focused button goes with it
+  const focusLostRef = useRef(false);
+  const refreshWithoutRow = () => {
+    focusLostRef.current = true;
+    refresh();
+  };
+
+  const [nameRequest, setNameRequest] = useState(null);
+  const [moving, setMoving] = useState(null);
+  const [confirmation, setConfirmation] = useState(null);
 
   useEffect(() => {
     let current = true;
     folderApi.list(path)
-      .then(({ items }) => current && setResult({ path, items }))
+      .then(({ items, readOnly }) => current && setResult({ path, items, readOnly }))
       .catch((error) => current && setResult({ path, error }));
     return () => { current = false; };
   }, [path, version]);
 
+  useEffect(() => {
+    if (!focusLostRef.current || document.activeElement !== document.body) return;
+    focusLostRef.current = false;
+    document.getElementById('main').focus({ preventScroll: true });
+  }, [result]);
+
+  // Changes made here also arrive as files_changed
   useServerEvents((data) => {
     if (CHANGES_FILES.includes(data.type)) refresh();
   });
 
-  const { items, error } = result.path === path ? result : {};
+  const createFolder = () => setNameRequest({
+    title: 'New folder',
+    label: 'Folder name',
+    submitLabel: 'Create folder',
+    onSubmit: async (name) => {
+      await folderApi.create(name, path);
+      refresh();
+    },
+  });
+
+  const rename = (item) => setNameRequest({
+    title: item.isDirectory ? 'Rename folder' : 'Rename file',
+    label: 'New name',
+    submitLabel: 'Rename',
+    initialName: item.name,
+    isDirectory: item.isDirectory,
+    onSubmit: async (name) => {
+      await folderApi.rename(item.path, name);
+      refreshWithoutRow();
+    },
+  });
+
+  const move = async (item, destination) => {
+    await folderApi.move(item.path, destination);
+    refreshWithoutRow();
+    toast.success(`Moved to ${destination || 'All files'}`);
+  };
+
+  const remove = (item) => setConfirmation({
+    title: `Delete “${item.name}”?`,
+    description: item.isDirectory
+      ? 'The folder and everything in it will be permanently deleted. This cannot be undone.'
+      : 'The file will be permanently deleted. This cannot be undone.',
+    confirmLabel: item.isDirectory ? 'Delete folder' : 'Delete file',
+    cancelLabel: item.isDirectory ? 'Keep folder' : 'Keep file',
+    onConfirm: async () => {
+      try {
+        await folderApi.deleteItem(item.path);
+        toast.success(`Deleted “${item.name}”`);
+      } catch (error) {
+        toast.error(getErrorMessage(error));
+      }
+      refreshWithoutRow();
+    },
+  });
+
+  const extract = async (item) => {
+    try {
+      await folderApi.extract(item.path);
+    } catch (error) {
+      toast.error(getErrorMessage(error));
+    }
+  };
+
+  const { items, readOnly, error } = result.path === path ? result : {};
   return (
     <>
       <PageHeader title="Files">
-        <Button variant="secondary" onClick={() => setIsManaging(true)}>Manage files</Button>
+        {items && !readOnly && (
+          <Button variant="secondary" onClick={createFolder}><FolderPlus aria-hidden="true" />New folder</Button>
+        )}
       </PageHeader>
       {/* On larger screens this is in the sidebar */}
       <div className="mb-4 md:hidden"><StorageMeter storage={storage} /></div>
       <Breadcrumbs path={path} />
+      {readOnly && (
+        <p className="mb-4 flex items-center gap-3 rounded-md bg-muted px-4 py-3 text-sm">
+          <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          You can only look here, because another app uses this folder.
+        </p>
+      )}
       {error && (
         <Notice action={<Button variant="secondary" onClick={refresh}>Try again</Button>}>
           Could not open this folder. {getErrorMessage(error)}
@@ -134,27 +177,24 @@ export default function FilesPage() {
       )}
       {items?.length > 0 && (
         <ul className="overflow-hidden rounded-lg border border-border bg-surface">
-          {items.map(item => <ItemRow key={item.path} item={item} />)}
+          {items.map(item => (
+            <FileRow
+              key={item.path}
+              item={item}
+              canExtract={!readOnly}
+              isExtracting={extractions.some(e => e.itemPath === item.path && e.status === 'extracting')}
+              onExtract={extract}
+              onRename={rename}
+              onMove={setMoving}
+              onDelete={remove}
+            />
+          ))}
         </ul>
       )}
-      {/* Rename, move, delete and extract, until they are built into this page */}
-      <FolderPickerModal
-        isOpen={isManaging}
-        onClose={() => {
-          setIsManaging(false);
-          refresh();
-        }}
-        currentFolder={path}
-        onSelectFolder={(next) => navigate(folderLink(next), { replace: true })}
-        onCreateFolder={async (name, parent) => {
-          try {
-            await folderApi.create(name, parent);
-          } catch (err) {
-            alert('Failed to create folder: ' + getErrorMessage(err));
-          }
-        }}
-        {...extractions}
-      />
+
+      <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
+      <MoveDialog item={moving} currentPath={path} onMove={move} onClose={() => setMoving(null)} />
+      <ConfirmDialog request={confirmation} onClose={() => setConfirmation(null)} />
     </>
   );
 }

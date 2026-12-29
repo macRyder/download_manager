@@ -6,6 +6,7 @@ import { useDownloads } from '@/hooks/useDownloads';
 import { useExtractions } from '@/hooks/useExtractions';
 import { useStorage } from '@/hooks/useStorage';
 import { cn } from '@/lib/utils';
+import ActivityTray from './ActivityTray';
 import ConnectionStatus from './ConnectionStatus';
 import StorageMeter from './StorageMeter';
 import ThemeToggle from './ThemeToggle';
@@ -29,6 +30,7 @@ function SignOutButton() {
 export default function AppShell() {
   const downloads = useDownloads();
   const extractions = useExtractions();
+  const hasActivity = extractions.extractions.length > 0;
   const storage = useStorage();
 
   return (
@@ -84,10 +86,15 @@ export default function AppShell() {
       <main
         id="main"
         tabIndex={-1}
-        className="mx-auto w-full max-w-5xl px-4 pt-6 pb-28 outline-none md:px-8 md:py-8"
+        className={cn(
+          'mx-auto w-full max-w-5xl px-4 pt-6 pb-28 outline-none md:px-8 md:py-8',
+          hasActivity && 'pb-96 md:pb-80' // room to scroll the last row clear of the tray
+        )}
       >
         <Outlet context={{ downloads, extractions, storage }} />
       </main>
+
+      <ActivityTray extractions={extractions.extractions} onClear={extractions.clearFinished} />
 
       <Toaster
         position="bottom-center"

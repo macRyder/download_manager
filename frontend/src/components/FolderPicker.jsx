@@ -7,8 +7,15 @@ import { folderApi, getErrorMessage } from '@/services/api';
 
 const parentOf = (path) => path.split('/').slice(0, -1).join('/');
 
-/** Choose a folder. Nothing changes until Select is pressed. */
-export default function FolderPicker({ initialPath, onSelect, onCancel }) {
+/**
+ * Choose a folder. Nothing changes until the select button is pressed.
+ * hiddenPath leaves one folder out; unavailable(path) returns why a folder
+ * cannot be chosen, if it cannot.
+ */
+export default function FolderPicker({
+  initialPath, onSelect, onCancel, onNavigate, hiddenPath, unavailable, error: selectError,
+  selectLabel = 'Select this folder', cancelLabel = 'Back', focusOnMount = false,
+}) {
   const [path, setPath] = useState(initialPath);
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState({ path: null });
@@ -19,19 +26,21 @@ export default function FolderPicker({ initialPath, onSelect, onCancel }) {
   useEffect(() => {
     let current = true;
     folderApi.getTree(path)
-      .then(({ folders }) => {
+      .then(({ folders, readOnly }) => {
         folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-        if (current) setResult({ path, folders });
+        if (current) setResult({ path, folders, readOnly });
       })
       .catch((error) => current && setResult({ path, error }));
     return () => { current = false; };
   }, [path, version]);
 
-  // Opened by a button that no longer exists, so take over the focus
-  useEffect(() => pathRef.current.focus(), []);
+  useEffect(() => {
+    if (focusOnMount) pathRef.current.focus();
+  }, [focusOnMount]);
 
   const open = (next) => {
     setPath(next);
+    onNavigate?.();
     setNewName(null);
     setCreateError(null);
     pathRef.current?.focus(); // the button just pressed is about to disappear
@@ -48,11 +57,15 @@ export default function FolderPicker({ initialPath, onSelect, onCancel }) {
     }
   };
 
-  const { folders, error } = result.path === path ? result : {};
+  const { folders: allFolders, readOnly, error } = result.path === path ? result : {};
+  const folders = allFolders?.filter(f => f.path !== hiddenPath);
+  const reason = readOnly
+    ? 'Nothing can be added here, because another app uses this folder.'
+    : unavailable?.(path);
   const row = 'flex min-h-12 w-full items-center gap-3 px-5 text-left transition-colors duration-150 hover:bg-muted focus-visible:-outline-offset-2';
   return (
     <>
-      <p ref={pathRef} tabIndex={-1} className="px-5 pt-1 pb-3 wrap-anywhere text-muted-foreground outline-none" aria-live="polite">
+      <p ref={pathRef} tabIndex={-1} data-autofocus className="px-5 pt-1 pb-3 wrap-anywhere text-muted-foreground outline-none" aria-live="polite">
         In: <span className="font-medium text-foreground">{path || 'All files'}</span>
       </p>
       <div className="h-72 min-h-32 shrink overflow-y-auto border-y border-border">
@@ -83,7 +96,7 @@ export default function FolderPicker({ initialPath, onSelect, onCancel }) {
       </div>
       <div className="px-5 py-3">
         {newName === null ? (
-          <Button variant="ghost" onClick={() => setNewName('')} className="-ml-4">
+          <Button disabled={Boolean(readOnly)} variant="ghost" onClick={() => setNewName('')} className="-ml-4">
             <FolderPlus aria-hidden="true" />New folder
           </Button>
         ) : (
@@ -100,9 +113,17 @@ export default function FolderPicker({ initialPath, onSelect, onCancel }) {
           </form>
         )}
       </div>
+      {(selectError || reason) && (
+        <p
+          role={selectError ? 'alert' : undefined}
+          className={`px-5 pb-3 text-sm ${selectError ? 'text-destructive' : 'text-muted-foreground'}`}
+        >
+          {selectError || reason}
+        </p>
+      )}
       <DialogFooter>
-        <Button variant="secondary" onClick={onCancel}>Back</Button>
-        <Button onClick={() => onSelect(path)}>Select this folder</Button>
+        <Button variant="secondary" onClick={onCancel}>{cancelLabel}</Button>
+        <Button onClick={() => onSelect(path)} disabled={Boolean(reason || error)}>{selectLabel}</Button>
       </DialogFooter>
     </>
   );

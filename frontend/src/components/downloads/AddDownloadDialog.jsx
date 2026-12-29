@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
 import { ChevronRight, Folder } from 'lucide-react';
+import FolderPicker from '@/components/FolderPicker';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { getErrorMessage } from '@/services/api';
-import FolderPicker from './FolderPicker';
 
 const MAX_CONNECTIONS = 16; // the server allows no more
 
@@ -28,6 +28,7 @@ function AddDownloadForm({ folder, onFolderChange, onStart, onDone, isChoosing, 
     return (
       <FolderPicker
         initialPath={folder}
+        focusOnMount // replaces the button that opened it
         onCancel={() => setIsChoosing(false)}
         onSelect={(path) => {
           onFolderChange(path);
@@ -79,7 +80,7 @@ function AddDownloadForm({ folder, onFolderChange, onStart, onDone, isChoosing, 
               setError(null);
             }}
             error={error}
-            autoFocus
+            data-autofocus
           />
         </div>
 

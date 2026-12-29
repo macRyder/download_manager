@@ -1,8 +1,4 @@
-/* The older stylesheet sits in its own layer so Tailwind utilities win.
-   It goes away when the folder window is rebuilt. */
-@layer theme, base, legacy, components, utilities;
 @import 'tailwindcss';
-@import './styles/FolderPickerModal.css' layer(legacy);
 @import '@fontsource/fira-sans/400.css';
 @import '@fontsource/fira-sans/500.css';
 @import '@fontsource/fira-sans/600.css';

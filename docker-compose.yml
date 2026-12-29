@@ -23,6 +23,10 @@ services:
       - NODE_ENV=production
       - REDIS_HOST=redis
       - REDIS_PASSWORD=${REDIS_PASSWORD:-dm_redis_secret}
+      # Folders inside media that other apps use. KEEP: the folder itself cannot be
+      # deleted, renamed or moved. READ_ONLY: nothing inside can be changed either.
+      - KEEP_FOLDERS=movies,music,tvshows   # Jellyfin
+      - READ_ONLY_FOLDERS=photos            # Immich library
       - OIDC_ISSUER=http://192.168.1.10:9000/application/o/download-manager/
       - OIDC_AUDIENCE=coIZ1Ad7eHAl71BSbmMtdEPWKoT1kTLHBlf7zYR8
       - OIDC_JWKS_URI=http://192.168.1.10:9000/application/o/download-manager/jwks/

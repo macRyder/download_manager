@@ -1,5 +1,6 @@
 import { Dialog as Radix } from 'radix-ui';
 import { X } from 'lucide-react';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { cn } from '@/lib/utils';
 import { Button } from './button';
 
@@ -8,10 +9,12 @@ export const DialogClose = Radix.Close;
 
 /** A window over the page: centred on larger screens, at the bottom on phones. */
 export function DialogContent({ title, description, className, children, ...props }) {
+  const focus = useDialogFocus();
   return (
     <Radix.Portal>
       <Radix.Overlay className="fixed inset-0 z-40 flex animate-[fade-in_150ms_ease-out] items-end justify-center bg-(--overlay) sm:items-center sm:p-4">
         <Radix.Content
+          {...focus}
           // Radix warns unless a missing description is explicit
           {...(description ? {} : { 'aria-describedby': undefined })}
           className={cn(
