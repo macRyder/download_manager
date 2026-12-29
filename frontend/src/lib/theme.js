@@ -12,7 +12,11 @@ export function getTheme() {
 function apply() {
   const theme = getTheme();
   const dark = theme === 'dark' || (theme === 'system' && systemDark.matches);
-  document.documentElement.classList.toggle('dark', dark);
+  const root = document.documentElement;
+  root.classList.add('theme-switching');
+  root.classList.toggle('dark', dark);
+  getComputedStyle(root).color; // apply the new colours before fades are allowed again
+  requestAnimationFrame(() => root.classList.remove('theme-switching'));
   listeners.forEach((fn) => fn());
 }
 

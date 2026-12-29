@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from 'react-router';
+import { useEffect } from 'react';
+import { NavLink, Outlet, useLocation, useNavigationType } from 'react-router';
 import { ArrowDownToLine, Folder, LogOut } from 'lucide-react';
 import { Toaster } from 'sonner';
 import { isAuthEnabled, signOut } from '@/auth';
@@ -17,6 +18,15 @@ const PAGES = [
   { to: '/files', label: 'Files', Icon: Folder },
 ];
 
+/** New pages start at the top; going back keeps the browser's position. */
+function useScrollToTop() {
+  const { pathname, search } = useLocation();
+  const navigationType = useNavigationType();
+  useEffect(() => {
+    if (navigationType === 'PUSH') window.scrollTo(0, 0);
+  }, [pathname, search, navigationType]);
+}
+
 function SignOutButton() {
   if (!isAuthEnabled()) return null;
   return (
@@ -32,6 +42,7 @@ export default function AppShell() {
   const extractions = useExtractions();
   const hasActivity = extractions.extractions.length > 0;
   const storage = useStorage();
+  useScrollToTop();
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
