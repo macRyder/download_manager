@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
+import { Folder } from 'lucide-react';
 import FolderPickerModal from './FolderPickerModal';
 import { getErrorMessage } from '../services/api';
 
-function DownloadForm({ onSubmit, currentFolder, onFolderChange, onCreateFolder, isModalOpen, onModalOpen }) {
+function DownloadForm({ onSubmit, currentFolder, onFolderChange, onCreateFolder, isModalOpen, onModalOpen, extractions }) {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
   const [connections, setConnections] = useState(4);
@@ -32,8 +33,9 @@ function DownloadForm({ onSubmit, currentFolder, onFolderChange, onCreateFolder,
         <h2>Add Download</h2>
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label>Download URL:</label>
+            <label htmlFor="download-url">Download URL:</label>
             <input
+              id="download-url"
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
@@ -44,8 +46,9 @@ function DownloadForm({ onSubmit, currentFolder, onFolderChange, onCreateFolder,
           </div>
           
           <div className="form-group">
-            <label>Display Name (Optional):</label>
+            <label htmlFor="download-name">Display Name (Optional):</label>
             <input
+              id="download-name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -56,8 +59,9 @@ function DownloadForm({ onSubmit, currentFolder, onFolderChange, onCreateFolder,
           </div>
           
           <div className="form-group">
-            <label>Connections:</label>
+            <label htmlFor="download-connections">Connections:</label>
             <input
+              id="download-connections"
               type="number"
               value={connections}
               onChange={(e) => setConnections(parseInt(e.target.value))}
@@ -69,10 +73,10 @@ function DownloadForm({ onSubmit, currentFolder, onFolderChange, onCreateFolder,
           </div>
           
           <div className="form-group">
-            <label>Save to:</label>
+            <span className="mb-2 block font-semibold text-muted-foreground">Save to:</span>
             <div className="save-to-section">
               <div className="current-folder-path">
-                <span className="folder-icon">📁</span>
+                <Folder className="folder-icon size-5" aria-hidden="true" />
                 <span className="folder-path">{currentFolder || '(Root)'}</span>
               </div>
               <button 
@@ -100,6 +104,7 @@ function DownloadForm({ onSubmit, currentFolder, onFolderChange, onCreateFolder,
         onSelectFolder={onFolderChange}
         currentFolder={currentFolder}
         onCreateFolder={onCreateFolder}
+        {...extractions}
       />
     </>
   );

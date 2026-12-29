@@ -64,6 +64,10 @@ export const folderApi = {
     client.post('/folders/extract', { itemPath }),
 };
 
+export const storageApi = {
+  get: () => client.get('/storage').then(r => r.data),
+};
+
 export const eventsApi = {
   getTicket: () => client.post('/events/ticket').then(r => r.data.ticket),
 };

@@ -1,0 +1,123 @@
+/* The older stylesheets sit in their own layer so Tailwind utilities win.
+   They go away as the screens are rebuilt. */
+@layer theme, base, legacy, components, utilities;
+@import 'tailwindcss';
+@import './App.css' layer(legacy);
+@import './styles/FolderPickerModal.css' layer(legacy);
+@import '@fontsource/fira-sans/400.css';
+@import '@fontsource/fira-sans/500.css';
+@import '@fontsource/fira-sans/600.css';
+@import '@fontsource-variable/fira-code';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --background: #f8fafc;
+  --surface: #ffffff;
+  --muted: #f1f5f9;
+  --foreground: #0f172a;
+  --muted-foreground: #475569;
+  --border: #e2e8f0;
+  --input: #7c8ba1; /* 3:1 against the surface, so fields are visible */
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --on-primary: #ffffff;
+  --primary-soft: #eff6ff;
+  --destructive: #c81e1e;
+  --destructive-hover: #a51818;
+  --on-destructive: #ffffff;
+  --destructive-soft: #fef2f2;
+  --success: #15803d;
+  --success-soft: #f0fdf4;
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
+  --overlay: rgb(15 23 42 / 0.5);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0f172a;
+  --surface: #1b2336;
+  --muted: #26304a;
+  --foreground: #f8fafc;
+  --muted-foreground: #a3b1c6;
+  --border: #334155;
+  --input: #71819b;
+  --primary: #60a5fa;
+  --primary-hover: #93c5fd;
+  --on-primary: #0f172a;
+  --primary-soft: #1c2f52;
+  --destructive: #f87171;
+  --destructive-hover: #fca5a5;
+  --on-destructive: #0f172a;
+  --destructive-soft: #3b1f29;
+  --success: #4ade80;
+  --success-soft: #16302a;
+  --warning: #fbbf24;
+  --warning-soft: #332a1a;
+  --overlay: rgb(2 6 23 / 0.7);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-primary-soft: var(--primary-soft);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-on-destructive: var(--on-destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --font-sans: 'Fira Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Fira Code Variable', ui-monospace, monospace;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  button {
+    touch-action: manipulation;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* Outside the layers on purpose: no component may remove the focus ring. */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

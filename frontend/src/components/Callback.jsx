@@ -1,18 +1,25 @@
 import { useEffect, useState } from 'react';
-import { handleCallback } from '../auth';
+import { handleCallback, startLogin } from '../auth';
+import AuthCard from './AuthCard';
+import { Button } from './ui/button';
 
 export default function Callback() {
-  const [error, setError] = useState('');
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    handleCallback().catch(() => setError('Sign-in failed. Please try again.'));
+    handleCallback().catch(() => setFailed(true));
   }, []);
 
   return (
-    <div className="unlock">
-      <div className="unlock-form">
-        {error ? <div className="unlock-error">{error}</div> : <p>Signing in…</p>}
-      </div>
-    </div>
+    <AuthCard>
+      {failed ? (
+        <>
+          <p role="alert" className="text-destructive">Sign-in failed. Please try again.</p>
+          <Button onClick={startLogin}>Sign in</Button>
+        </>
+      ) : (
+        <p role="status" className="text-muted-foreground">Signing in…</p>
+      )}
+    </AuthCard>
   );
 }

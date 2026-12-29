@@ -1,16 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import '../styles/FolderPickerModal.css';
-import { folderApi } from '../services/api';
+import { Check, CircleCheck, CircleX, File, FileArchive, Folder, FolderInput, LoaderCircle, Pencil, Trash2, X } from 'lucide-react';
 import { useServerEvents } from '../hooks/useServerEvents';
+import { isArchive } from '../lib/files';
+import { folderApi, getErrorMessage } from '../services/api';
 
-const ARCHIVE_EXTENSIONS = ['.zip', '.tar.gz', '.tgz', '.tar.bz2', '.tar', '.gz'];
-
-function isArchiveFile(filename) {
-  const lower = filename.toLowerCase();
-  return ARCHIVE_EXTENSIONS.some(ext => lower.endsWith(ext));
-}
-
-function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onCreateFolder }) {
+function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onCreateFolder, extractions, dismissExtraction, clearFinishedExtractions }) {
   const [activeTab, setActiveTab] = useState('files');
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -20,7 +14,6 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
   const [newName, setNewName] = useState('');
   const [selectedForMove, setSelectedForMove] = useState(null);
   const [moveMode, setMoveMode] = useState(false);
-  const [extractions, setExtractions] = useState([]);
   const [notification, setNotification] = useState(null);
 
   const loadContents = useCallback(async () => {
@@ -51,50 +44,14 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
     };
   }, [isOpen]);
 
-  // Keeps listening while the window is closed, so progress is never missed
   useServerEvents((data) => {
     if (data.type === 'extraction_started') {
-      setExtractions(prev => [
-        ...prev,
-        {
-          id: data.extractionId,
-          filename: data.filename,
-          itemPath: data.itemPath,
-          status: 'extracting',
-          percent: 0,
-          extracted: 0,
-          total: 0,
-        },
-      ]);
-      // Auto-switch to extractions tab when a new extraction starts
       setActiveTab('extractions');
-    } else if (data.type === 'extraction_progress') {
-      setExtractions(prev =>
-        prev.map(e =>
-          e.id === data.extractionId
-            ? { ...e, percent: data.percent, extracted: data.extracted, total: data.total }
-            : e
-        )
-      );
     } else if (data.type === 'extraction_complete') {
-      setExtractions(prev =>
-        prev.map(e =>
-          e.id === data.extractionId
-            ? { ...e, status: 'complete', percent: 100, fileCount: data.fileCount }
-            : e
-        )
-      );
       setNotification({ type: 'success', message: `"${data.filename}" extracted successfully (${data.fileCount} files)` });
       setTimeout(() => setNotification(null), 5000);
       if (isOpen) loadContents();
     } else if (data.type === 'extraction_failed') {
-      setExtractions(prev =>
-        prev.map(e =>
-          e.id === data.extractionId
-            ? { ...e, status: 'failed', error: data.error }
-            : e
-        )
-      );
       setNotification({ type: 'error', message: `Failed to extract "${data.filename}": ${data.error}` });
       setTimeout(() => setNotification(null), 8000);
     }
@@ -125,7 +82,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
       await folderApi.deleteItem(itemPath);
       loadContents();
     } catch (error) {
-      alert('Error deleting item: ' + (error.response?.data?.error || error.message));
+      alert('Error deleting item: ' + getErrorMessage(error));
     }
   };
 
@@ -144,7 +101,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
       setRenaming(null);
       loadContents();
     } catch (error) {
-      alert('Error renaming item: ' + (error.response?.data?.error || error.message));
+      alert('Error renaming item: ' + getErrorMessage(error));
     }
   };
 
@@ -161,7 +118,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
       setMoveMode(false);
       loadContents();
     } catch (error) {
-      alert('Error moving item: ' + (error.response?.data?.error || error.message));
+      alert('Error moving item: ' + getErrorMessage(error));
     }
   };
 
@@ -175,16 +132,8 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
       await folderApi.extract(item.path);
       // SSE events will handle the rest
     } catch (error) {
-      alert('Error starting extraction: ' + (error.response?.data?.error || error.message));
+      alert('Error starting extraction: ' + getErrorMessage(error));
     }
-  };
-
-  const dismissExtraction = (id) => {
-    setExtractions(prev => prev.filter(e => e.id !== id));
-  };
-
-  const clearAllExtractions = () => {
-    setExtractions(prev => prev.filter(e => e.status === 'extracting'));
   };
 
   const getBreadcrumbs = () => {
@@ -199,9 +148,9 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
   };
 
   const getIcon = (item) => {
-    if (item.isDirectory) return '📁';
-    if (isArchiveFile(item.name)) return '📦';
-    return '📄';
+    if (item.isDirectory) return <Folder className="size-5 text-primary" aria-hidden="true" />;
+    if (isArchive(item.name)) return <FileArchive className="size-5" aria-hidden="true" />;
+    return <File className="size-5" aria-hidden="true" />;
   };
 
   const activeExtractionCount = extractions.filter(e => e.status === 'extracting').length;
@@ -216,7 +165,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
       <div className="folder-picker-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="picker-header">
           <h2>Manage & Select Folder</h2>
-          <button className="close-btn" onClick={onClose}>&times;</button>
+          <button className="close-btn" onClick={onClose} aria-label="Close">&times;</button>
         </div>
 
         {/* Notification banner */}
@@ -297,8 +246,8 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
                                   onChange={(e) => setNewName(e.target.value)}
                                   autoFocus
                                 />
-                                <button className="btn-confirm" onClick={confirmRename}>✓</button>
-                                <button className="btn-cancel" onClick={() => setRenaming(null)}>✕</button>
+                                <button className="btn-confirm" onClick={confirmRename} aria-label="Save name"><Check className="size-4" aria-hidden="true" /></button>
+                                <button className="btn-cancel" onClick={() => setRenaming(null)} aria-label="Cancel rename"><X className="size-4" aria-hidden="true" /></button>
                               </div>
                             ) : (
                               <span className="item-name">{item.name}</span>
@@ -312,7 +261,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
                               </button>
                             ) : (
                               <>
-                                {!item.isDirectory && isArchiveFile(item.name) && (
+                                {!item.isDirectory && isArchive(item.name) && (
                                   <button
                                     className="btn-action btn-extract"
                                     onClick={() => extractArchive(item)}
@@ -322,14 +271,14 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
                                     {isExtracting(item.path) ? '...' : 'Extract'}
                                   </button>
                                 )}
-                                <button className="btn-action btn-rename" onClick={() => startRename(item)} disabled={moveMode} title="Rename">
-                                  ✏️
+                                <button className="btn-action btn-rename" onClick={() => startRename(item)} disabled={moveMode} title="Rename" aria-label={`Rename ${item.name}`}>
+                                  <Pencil className="size-4" aria-hidden="true" />
                                 </button>
-                                <button className="btn-action btn-move" onClick={() => startMove(item)} disabled={moveMode} title="Move">
-                                  ↗️
+                                <button className="btn-action btn-move" onClick={() => startMove(item)} disabled={moveMode} title="Move" aria-label={`Move ${item.name}`}>
+                                  <FolderInput className="size-4" aria-hidden="true" />
                                 </button>
-                                <button className="btn-action btn-delete" onClick={() => deleteItem(item.path)} disabled={moveMode} title="Delete">
-                                  🗑️
+                                <button className="btn-action btn-delete" onClick={() => deleteItem(item.path)} disabled={moveMode} title="Delete" aria-label={`Delete ${item.name}`}>
+                                  <Trash2 className="size-4" aria-hidden="true" />
                                 </button>
                               </>
                             )}
@@ -375,7 +324,7 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
               <>
                 {extractions.some(e => e.status !== 'extracting') && (
                   <div className="extractions-header">
-                    <button className="btn-clear-extractions" onClick={clearAllExtractions}>
+                    <button className="btn-clear-extractions" onClick={clearFinishedExtractions}>
                       Clear completed
                     </button>
                   </div>
@@ -385,7 +334,9 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
                     <div key={ext.id} className={`extraction-card extraction-${ext.status}`}>
                       <div className="extraction-info">
                         <span className="extraction-icon">
-                          {ext.status === 'extracting' ? '⏳' : ext.status === 'complete' ? '✅' : '❌'}
+                          {ext.status === 'extracting' && <LoaderCircle className="size-5 animate-spin text-primary" aria-hidden="true" />}
+                          {ext.status === 'complete' && <CircleCheck className="size-5 text-success" aria-hidden="true" />}
+                          {ext.status === 'failed' && <CircleX className="size-5 text-destructive" aria-hidden="true" />}
                         </span>
                         <div className="extraction-details">
                           <span className="extraction-filename">{ext.filename}</span>

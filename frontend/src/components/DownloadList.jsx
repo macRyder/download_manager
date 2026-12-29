@@ -5,14 +5,11 @@ function DownloadList({ downloads, onCancel, onRetry, onRemove, isLoading, isMod
 
   const getStatusColor = (status) => {
     switch (status) {
-      case 'completed': return '#4caf50';
-      case 'downloading': return '#2196f3';
-      case 'failed': return '#f44336';
-      case 'cancelled': return '#ff9800';
-      case 'queued': return '#9c27b0';
-      case 'retrying': return '#ff5722';
-      case 'starting': return '#607d8b';
-      default: return '#9e9e9e';
+      case 'completed': return 'var(--success)';
+      case 'downloading': return 'var(--primary)';
+      case 'failed': return 'var(--destructive)';
+      case 'retrying': return 'var(--warning)';
+      default: return 'var(--muted-foreground)';
     }
   };
 
