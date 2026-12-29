@@ -17,10 +17,8 @@ elsewhere, set `DEV_API_TARGET`:
 DEV_API_TARGET=http://192.0.2.10:5000 npm run dev
 ```
 
-Sign-in is off in development unless you set `VITE_AUTH_ENABLED=true`,
-`VITE_OIDC_BASE` and `VITE_OIDC_CLIENT_ID`. Then Authentik must also allow
-`http://localhost:5173/callback` as a redirect address. In production these are build
-arguments in `docker-compose.yml`, so changing them needs a rebuild.
+The backend handles signing in. It is off in development unless the backend has
+`OIDC_ISSUER` set.
 
 ## Where things are
 
@@ -29,9 +27,9 @@ arguments in `docker-compose.yml`, so changing them needs a rebuild.
 | `src/pages/` | Downloads and Files, one component per address |
 | `src/components/AppShell.jsx` | Navigation, and state that outlives a page change |
 | `src/components/ui/` | Buttons, fields, dialogs and menus |
-| `src/services/events.js` | The one live connection: tickets, reconnecting, heartbeat |
-| `src/services/api.js` | All requests, token renewal and error messages |
-| `src/auth.js` | Sign-in with Authentik |
+| `src/services/events.js` | The one live connection: reconnecting, heartbeat |
+| `src/services/api.js` | All requests and error messages |
+| `src/auth.js` | Asks for the session and starts signing in |
 | `src/index.css` | Colours and fonts for both themes |
 
 ## Conventions

@@ -4,11 +4,11 @@ const bodyParser = require('body-parser');
 const path = require('path');
 const fs = require('fs');
 
-const { jwtVerify, createRemoteJWKSet } = require('jose');
 const config = require('./config/config.js');
 const Logger = require('./services/logger.js');
 const DatabaseService = require('./services/database.js');
-const TicketService = require('./services/ticketService.js');
+const SessionStore = require('./services/sessionStore.js');
+const { AuthService } = require('./services/authService.js');
 const SSEService = require('./services/sseService.js');
 const QueueService = require('./services/queueService.js');
 const DownloadManager = require('./services/downloadManager.js');
@@ -16,6 +16,7 @@ const FolderPolicy = require('./services/folderPolicy.js');
 const ExtractionService = require('./services/extractionService.js');
 const createFolderRoutes = require('./routes/folderRoutes.js');
 const createDownloadRoutes = require('./routes/downloadRoutes.js');
+const createAuth = require('./routes/authRoutes.js');
 
 const app = express();
 
@@ -31,28 +32,6 @@ app.use((req, res, next) => {
 app.use(cors({
   origin: config.ALLOWED_ORIGINS.length ? config.ALLOWED_ORIGINS : false,
 }));
-
-// OIDC (Authentik) access-token validation. Disabled when OIDC_ISSUER is unset
-// (local development only).
-const jwks = config.OIDC_JWKS_URI
-  ? createRemoteJWKSet(new URL(config.OIDC_JWKS_URI))
-  : null;
-
-async function auth(req, res, next) {
-  if (!config.OIDC_ISSUER) return next();
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!token) return res.status(401).json({ error: 'Unauthorized' });
-  try {
-    await jwtVerify(token, jwks, {
-      issuer: config.OIDC_ISSUER,
-      audience: config.OIDC_AUDIENCE,
-    });
-    next();
-  } catch (err) {
-    res.status(401).json({ error: 'Unauthorized' });
-  }
-}
 
 app.use(bodyParser.json());
 
@@ -94,16 +73,26 @@ downloadManager.restoreQueued().catch((err) => {
   logger.error('Failed to restore queued downloads', { error: err.message });
 });
 
-// SSE — clients first get a ticket (normal auth), then open the stream with it,
-// because EventSource cannot set headers.
-const ticketService = new TicketService();
-app.post('/api/events/ticket', auth, (req, res) => {
-  res.json({ ticket: ticketService.issue() });
+// Sign-in with Authentik. Off only when OIDC_ISSUER is empty (local development).
+const authConfig = config.auth;
+let sessionStore = null;
+let authService = null;
+if (authConfig.issuer) {
+  sessionStore = new SessionStore(config.redis, logger);
+  authService = new AuthService(authConfig, sessionStore, logger);
+}
+const { router: authRouter, requireSession, requireSameOrigin } = createAuth({
+  authService,
+  appUrl: authConfig.appUrl,
+  signInUrl: authConfig.issuer && new URL(authConfig.issuer).origin,
+  sseService,
+  logger,
 });
-app.get('/api/events', (req, res) => {
-  if (!ticketService.redeem(req.query.ticket)) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
+const auth = [requireSameOrigin, requireSession];
+app.use('/api/auth', authRouter);
+
+// Live updates
+app.get('/api/events', auth, (req, res) => {
   sseService.addClient(req, res);
 });
 
@@ -148,6 +137,7 @@ async function shutdown() {
   try {
     await downloadManager.shutdown();
     await queueService.close();
+    sessionStore?.close();
     databaseService.close();
     logger.close();
   } catch (err) {
@@ -167,5 +157,5 @@ app.listen(config.PORT, '0.0.0.0', () => {
   console.log(`Logs: ${logDir}`);
   console.log(`Queue: concurrency=${config.queue.concurrency}, retries=${config.queue.retries}`);
   console.log(`Base download directory: ${config.BASE_DOWNLOAD_DIR}`);
-  console.log(`Auth: ${config.OIDC_ISSUER ? 'OIDC (Authentik)' : 'DISABLED'}`);
+  console.log(`Auth: ${authService ? 'OIDC (Authentik)' : 'DISABLED'}`);
 });

@@ -7,15 +7,16 @@ import { Button } from './ui/button';
 const MESSAGES = {
   expired: 'Your session has expired. Sign in again to continue.',
   signedOut: 'You are signed out of this app.',
+  failed: 'Sign-in failed. Please try again.',
 };
 
 /**
  * Someone already signed in to Authentik goes straight through. `reason` is set
- * when a session ended while the app was open; then nothing happens unasked.
+ * when a session ended or signing in failed; then nothing happens unasked.
  */
-export default function SignIn({ reason }) {
+export default function SignIn({ session, reason }) {
   const [isAutomatic] = useState(() => !reason && canSignInAutomatically());
-  const { signIn, isBusy, error } = useSignIn(isAutomatic);
+  const { signIn, isBusy, error } = useSignIn(session, isAutomatic);
 
   useEffect(() => {
     // Checked again because development mode runs effects twice

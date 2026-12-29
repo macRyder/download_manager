@@ -23,28 +23,38 @@ the server does the rest, even after you close the browser.
 
 You need Docker with Compose, and an Authentik OAuth2/OpenID provider.
 
-1. In Authentik, create a **public** OAuth2/OpenID provider and an application.
-   - Redirect address: `http://<your server>:3000/callback`
+1. In Authentik, create a **confidential** OAuth2/OpenID provider and an application.
+   - Redirect address: `<APP_URL>/api/auth/callback`
+   - Grant types: authorization code and refresh token
    - Scopes: `openid`, `profile`, `email` and `offline_access`. Without
-     `offline_access` you have to sign in again each time the session expires.
-2. Create `.env` next to `docker-compose.yml`:
+     `offline_access` you have to sign in again whenever the access token expires.
+   - Bind the application to the users who may use it. Without a binding, everyone
+     in Authentik can.
+2. Create `.env` next to `docker-compose.yml`, readable only by you (`chmod 600 .env`):
 
    ```
-   REDIS_PASSWORD=<a long random password>
-   AUTHENTIK_URL=<the address you open Authentik at, without a / at the end>
+   REDIS_PASSWORD=<openssl rand -hex 32>
+   SESSION_SECRET=<openssl rand -hex 32>
+   AUTHENTIK_URL=<the address you open Authentik at>
+   APP_URL=<the address you open this app at, for example https://files.example.com>
+   OIDC_CLIENT_SECRET=<from the Authentik provider>
    ```
+
+   Write both addresses without a `/` at the end, and use `https` for both. All five
+   are required.
 
 3. In `docker-compose.yml`, set your own values:
 
    | Setting | Meaning |
    |---|---|
    | backend volume `/home/hp_server/media` | Where files are saved. The path is also `BASE_DOWNLOAD_DIR` in `backend/config/config.js`. The container writes as user 1000 |
-   | `OIDC_AUDIENCE`, `VITE_OIDC_CLIENT_ID` | The client ID of the Authentik provider |
-   | `OIDC_JWKS_URI` | Where the backend fetches Authentik's keys. Any address it can reach |
+   | `OIDC_ISSUER` | The provider's issuer. Its path contains the application's slug |
+   | `OIDC_CLIENT_ID` | From the Authentik provider |
+   | `OIDC_INTERNAL_URL`, `OIDC_JWKS_URI` | Where the backend reaches Authentik. Can be an address on your own network |
    | `KEEP_FOLDERS` | Folders that cannot be deleted, renamed or moved |
    | `READ_ONLY_FOLDERS` | Folders in which nothing can be changed or added |
 
-4. Start it, then open `http://<your server>:3000`:
+4. Start it, then open `APP_URL`:
 
    ```bash
    docker compose up -d --build
@@ -53,9 +63,16 @@ You need Docker with Compose, and an Authentik OAuth2/OpenID provider.
 **If other apps use folders inside the download folder,** list them in
 `KEEP_FOLDERS` or `READ_ONLY_FOLDERS`. Deleting in this app is permanent.
 
-People already signed in to Authentik go straight in. If this app is opened over
-`https`, `AUTHENTIK_URL` must be `https` too. After changing it, run
-`docker compose up -d --build`.
+### How signing in works
+
+The backend signs you in with Authentik, using a client secret and PKCE, and keeps the
+session in Redis for up to 30 days after you last used it. Your browser only gets a
+cookie that scripts cannot read. If you are already signed in to Authentik, the app
+opens directly.
+
+When access is removed in Authentik, the session here ends within the lifetime of an
+access token (an hour by default). Opening the app at any address other than `APP_URL`
+sends you to `APP_URL`, because the cookie only works there.
 
 If `OIDC_ISSUER` is empty, the backend accepts anyone. Only do that for local
 development.
@@ -73,8 +90,8 @@ Running downloads stop during the restart and resume within about a minute.
 
 - Only `http` and `https` links to public addresses are accepted. Addresses on your
   own network are refused.
-- Over plain HTTP, sign-in tokens cross your network unencrypted. Use HTTPS if you
-  do not trust everyone on it.
+- The app itself speaks plain HTTP on port 3000. Put something in front of it that
+  provides HTTPS, such as Caddy or `tailscale serve`.
 - Only `.zip` archives show how far extraction is.
 - Restarting during an extraction leaves a partly filled folder. Delete it and
   extract again.

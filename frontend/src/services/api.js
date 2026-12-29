@@ -1,31 +1,16 @@
 import axios from 'axios';
-import { getAccessToken, isAuthEnabled, refreshAccessToken } from '../auth';
+import { endSession } from '../auth';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
 const client = axios.create({ baseURL: API_BASE });
 
-// Attach the OIDC access token to every request.
-client.interceptors.request.use((config) => {
-  const token = getAccessToken();
-  if (token) {
-    config.headers = config.headers || {};
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-
-// On a 401, renew the access token and retry once.
+// The session cookie is sent by the browser. A 401 means the session is over.
 client.interceptors.response.use(
   (r) => r,
-  async (err) => {
-    const orig = err.config;
-    if (err.response?.status !== 401 || !isAuthEnabled() || orig._retried) throw err;
-    orig._retried = true;
-    const rejected = String(orig.headers.Authorization || '').replace('Bearer ', '');
-    const token = await refreshAccessToken(rejected);
-    if (!token) throw err;
-    return client(orig); // the request interceptor attaches the new token
+  (err) => {
+    if (err.response?.status === 401) endSession('expired');
+    return Promise.reject(err);
   }
 );
 
@@ -69,10 +54,4 @@ export const storageApi = {
   get: () => client.get('/storage').then(r => r.data),
 };
 
-export const eventsApi = {
-  getTicket: () => client.post('/events/ticket').then(r => r.data.ticket),
-};
-
-// EventSource cannot set headers, so the stream is opened with a single-use ticket.
-export const getEventsUrl = (ticket) =>
-  `${API_BASE}/events?ticket=${encodeURIComponent(ticket)}`;
+export const EVENTS_URL = `${API_BASE}/events`;
