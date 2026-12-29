@@ -129,6 +129,8 @@ class DownloadManager {
       name,
     }).then((jobId) => {
       downloadInfo.jobId = jobId;
+      // Cancelled before the queue handed back a job id
+      if (downloadInfo.cancelled) this._removeQueuedJob(downloadInfo);
     }).catch((err) => {
       this.logger.error('Failed to enqueue download', { id: downloadId, error: err.message });
       downloadInfo.status = 'failed';
@@ -148,6 +150,12 @@ class DownloadManager {
 
     return new Promise((resolve, reject) => {
       let downloadInfo = this.downloads.get(downloadId);
+
+      // Cancelled while still waiting in the queue — never start it.
+      if (downloadInfo?.cancelled) {
+        resolve();
+        return;
+      }
 
       // On retries, the download may already exist in memory
       if (!downloadInfo) {
@@ -215,15 +223,24 @@ class DownloadManager {
       const downloadProcess = spawn('aria2c', aria2cArgs);
       downloadInfo.process = downloadProcess;
 
+      const stdoutPaths = this._createPathTracker(downloadInfo);
+      const stderrPaths = this._createPathTracker(downloadInfo);
+
       downloadProcess.stdout.on('data', (data) => {
+        stdoutPaths.push(data.toString());
         this.parseAria2cOutput(data.toString(), downloadInfo);
       });
 
       downloadProcess.stderr.on('data', (data) => {
+        stderrPaths.push(data.toString());
         this.parseAria2cOutput(data.toString(), downloadInfo);
       });
 
       downloadProcess.on('close', (code) => {
+        stdoutPaths.flush();
+        stderrPaths.flush();
+        downloadInfo.process = null;
+
         // Clean up temp URL file
         if (fs.existsSync(urlFilePath)) {
           fs.unlinkSync(urlFilePath);
@@ -232,6 +249,8 @@ class DownloadManager {
         // User cancelled the download — status is already 'cancelled' and persisted;
         // resolve (not reject) so BullMQ doesn't schedule a retry.
         if (downloadInfo.cancelled) {
+          // Only now has aria2c stopped writing and reported its final path.
+          this._deletePartialFile(downloadInfo);
           resolve();
           return;
         }
@@ -266,7 +285,7 @@ class DownloadManager {
   onDownloadFailed(job, err) {
     const { downloadId } = job.data;
     const downloadInfo = this.downloads.get(downloadId);
-    if (downloadInfo) {
+    if (downloadInfo && !downloadInfo.cancelled) {
       downloadInfo.status = 'failed';
       downloadInfo.error = err.message;
       this._persistDownload(downloadInfo);
@@ -297,19 +316,24 @@ class DownloadManager {
       download: this._serializeDownload(downloadInfo),
     });
 
-    await this.queueService.addDownload({
+    downloadInfo.jobId = await this.queueService.addDownload({
       downloadId: id,
       url: downloadInfo.url,
       folder: downloadInfo.folder,
       connections: downloadInfo.connections,
       name: downloadInfo.name,
     });
+    if (downloadInfo.cancelled) this._removeQueuedJob(downloadInfo);
 
     this.logger.download('download_retry_manual', { id, name: downloadInfo.name });
     return { success: true };
   }
 
   parseAria2cOutput(output, downloadInfo) {
+    // aria2c still prints while shutting down; a progress event at that point
+    // would flip a cancelled download back to "downloading" in the UI.
+    if (downloadInfo.cancelled) return;
+
     const progressMatch = output.match(/\((\d+)%\)/);
     if (progressMatch) {
       downloadInfo.progress = parseInt(progressMatch[1]);
@@ -413,16 +437,22 @@ class DownloadManager {
     if (!download) {
       throw new Error('Download not found');
     }
+    if (['completed', 'cancelled'].includes(download.status)) {
+      throw new Error(`Download is already ${download.status}`);
+    }
 
     // Mark as user-cancelled so the worker's 'close' handler resolves instead
     // of rejecting (which would trigger a BullMQ retry and resurrect the download).
     download.cancelled = true;
 
-    if (download.process) {
-      download.process.kill();
-    }
+    this._removeQueuedJob(download);
 
-    this._cleanupFiles(download);
+    if (download.process) {
+      // The 'close' handler deletes the partial file once aria2c has exited.
+      download.process.kill();
+    } else {
+      this._deletePartialFile(download);
+    }
 
     download.status = 'cancelled';
     this._persistDownload(download);
@@ -432,22 +462,70 @@ class DownloadManager {
     return { success: true };
   }
 
-  _cleanupFiles(download) {
-    if (download.urlFilePath && fs.existsSync(download.urlFilePath)) {
-      try { fs.unlinkSync(download.urlFilePath); } catch (e) {
-        this.logger.error('Failed to delete URL file', { error: e.message });
+  _removeQueuedJob(download) {
+    if (!download.jobId) return;
+    this.queueService.removeJob(download.jobId).catch((err) => {
+      this.logger.error('Failed to remove queued job', { id: download.id, error: err.message });
+    });
+  }
+
+  /**
+   * Learn which file aria2c is really writing. It is often not
+   * folder/filename: the server can supply another name, and aria2c saves to
+   * "name.1.ext" when the name is taken. Output is buffered into whole lines
+   * because a path can be split across two chunks.
+   */
+  _createPathTracker(downloadInfo) {
+    let buffer = '';
+    const readLine = (line) => {
+      const outputPath = DownloadManager.parseOutputPath(line);
+      if (outputPath && path.dirname(outputPath) === downloadInfo.downloadPath) {
+        downloadInfo.outputPath = outputPath;
       }
+    };
+    return {
+      push(chunk) {
+        const lines = (buffer + chunk).split(/[\r\n]+/);
+        buffer = lines.pop();
+        lines.forEach(readLine);
+      },
+      flush() {
+        readLine(buffer);
+        buffer = '';
+      },
+    };
+  }
+
+  /** Return the absolute output path reported in a line of aria2c output, or null. */
+  static parseOutputPath(line) {
+    const text = line.replace(/\x1b\[[\d;]*m/g, '');
+    const match = text.match(/^FILE: (\/.+)$/)
+      || text.match(/File already exists\. Renamed to (\/.+)\.$/)
+      || text.match(/Download GID#\w+ not complete: (\/.+)$/)
+      || text.match(/Download complete: (\/.+)$/);
+    return match ? match[1] : null;
+  }
+
+  /**
+   * Delete what a cancelled download wrote. Only touches the path aria2c
+   * reported: if none was reported, nothing is deleted, because guessing from
+   * the URL could remove a file the user already had.
+   */
+  _deletePartialFile(download) {
+    const filePath = download.outputPath;
+    if (!filePath) return;
+
+    // Two downloads of the same URL can share a file; leave it to the other one.
+    for (const other of this.downloads.values()) {
+      if (other !== download && other.outputPath === filePath && !other.cancelled) return;
     }
 
-    const basePath = download.downloadPath || path.join(this.baseDir, download.folder || '');
-    const filePath = path.join(basePath, download.filename);
-    const aria2Path = filePath + '.aria2';
-
-    try {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-      if (fs.existsSync(aria2Path)) fs.unlinkSync(aria2Path);
-    } catch (e) {
-      this.logger.error('Failed to delete download files', { path: filePath, error: e.message });
+    for (const target of [filePath, `${filePath}.aria2`]) {
+      try {
+        fs.rmSync(target, { force: true });
+      } catch (e) {
+        this.logger.error('Failed to delete download file', { path: target, error: e.message });
+      }
     }
   }
 
