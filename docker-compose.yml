@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     volumes:
       - redis_data:/data
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-dm_redis_secret}
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
 
   backend:
     build:
@@ -22,16 +22,20 @@ services:
     environment:
       - NODE_ENV=production
       - REDIS_HOST=redis
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-dm_redis_secret}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
       # Folders inside media that other apps use. KEEP: the folder itself cannot be
       # deleted, renamed or moved. READ_ONLY: nothing inside can be changed either.
       - KEEP_FOLDERS=movies,music,tvshows   # Jellyfin
       - READ_ONLY_FOLDERS=photos            # Immich library
-      # Must be the address browsers use for Authentik: it is part of every token.
-      # Set AUTHENTIK_URL in .env, for example https://auth.example.com
-      - OIDC_ISSUER=${AUTHENTIK_URL:-http://192.168.1.10:9000}/application/o/download-manager/
-      - OIDC_AUDIENCE=coIZ1Ad7eHAl71BSbmMtdEPWKoT1kTLHBlf7zYR8
-      # Only the backend uses this one, so it can stay on the local network
+      # Sign-in with Authentik. The values in ${...} belong in .env.
+      # AUTHENTIK_URL and APP_URL: the addresses browsers use, without a / at the end
+      - OIDC_ISSUER=${AUTHENTIK_URL:?set AUTHENTIK_URL in .env}/application/o/download-manager/
+      - APP_URL=${APP_URL:?set APP_URL in .env}
+      - OIDC_CLIENT_ID=coIZ1Ad7eHAl71BSbmMtdEPWKoT1kTLHBlf7zYR8
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
+      - SESSION_SECRET=${SESSION_SECRET:?set SESSION_SECRET in .env}
+      # Where the backend itself reaches Authentik: can stay on the local network
+      - OIDC_INTERNAL_URL=http://192.168.1.10:9000
       - OIDC_JWKS_URI=http://192.168.1.10:9000/application/o/download-manager/jwks/
     cap_drop:
       - ALL
@@ -46,9 +50,6 @@ services:
       context: ./frontend
       args:
         VITE_API_BASE: /api
-        VITE_AUTH_ENABLED: "true"
-        VITE_OIDC_BASE: ${AUTHENTIK_URL:-http://192.168.1.10:9000}
-        VITE_OIDC_CLIENT_ID: coIZ1Ad7eHAl71BSbmMtdEPWKoT1kTLHBlf7zYR8
     container_name: dm_frontend
     restart: unless-stopped
     depends_on:

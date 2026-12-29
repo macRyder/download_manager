@@ -1,10 +1,12 @@
-import { eventsApi, getEventsUrl } from './api';
+import { endSession, loadSession } from '../auth';
+import { EVENTS_URL } from './api';
 
 /**
  * One live connection to the server, shared by the whole app.
  *
- * Every connection needs a fresh single-use ticket, so EventSource's built-in
- * reconnect cannot be used: on any error the stream is closed and reopened here.
+ * EventSource cannot tell a lost session from a lost connection, and gives up after
+ * a refusal. So on any error the stream is closed, and reopened here after asking
+ * whether the session is still there. The server also ends it once an hour.
  */
 const RETRY_MIN = 1000;
 const RETRY_MAX = 30000;
@@ -50,9 +52,13 @@ async function connect() {
   close();
   const current = attempt;
   try {
-    const ticket = await eventsApi.getTicket();
+    const { authenticated } = await loadSession();
     if (current !== attempt) return;
-    source = new EventSource(getEventsUrl(ticket));
+    if (!authenticated) {
+      endSession('expired');
+      return;
+    }
+    source = new EventSource(EVENTS_URL);
   } catch {
     if (current === attempt) reconnect();
     return;

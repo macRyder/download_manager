@@ -22,6 +22,10 @@ class SSEService {
     res.write(':\n\n');
 
     res._sseClientId = clientId;
+    res._sessionKey = req.sessionKey;
+    // Reconnecting checks the session again, so a stream cannot outlive it for long
+    const maxAge = setTimeout(() => res.end(), 60 * 60 * 1000);
+    maxAge.unref();
     this.clients.add(res);
 
     this.logger.sse('client_connected', {
@@ -31,6 +35,7 @@ class SSEService {
     });
 
     req.on('close', () => {
+      clearTimeout(maxAge);
       this.clients.delete(res);
       this.logger.sse('client_disconnected', {
         clientId,
@@ -97,6 +102,13 @@ class SSEService {
 
   broadcastDownloadCancelled(id) {
     this.broadcast({ type: 'download_cancelled', id });
+  }
+
+  /** Disconnect the pages of a session that was signed out. */
+  closeSession(sessionKey) {
+    for (const client of this.clients) {
+      if (client._sessionKey === sessionKey) client.end();
+    }
   }
 
   getClientCount() {

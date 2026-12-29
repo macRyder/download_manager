@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { NavLink, Outlet, useLocation, useNavigationType } from 'react-router';
 import { ArrowDownToLine, Folder, LogOut } from 'lucide-react';
-import { Toaster } from 'sonner';
+import { toast, Toaster } from 'sonner';
 import { isAuthEnabled, signOut } from '@/auth';
 import { useDownloads } from '@/hooks/useDownloads';
 import { useExtractions } from '@/hooks/useExtractions';
@@ -30,7 +30,7 @@ function useScrollToTop() {
 function SignOutButton() {
   if (!isAuthEnabled()) return null;
   return (
-    <Button variant="ghost" size="icon" onClick={signOut} aria-label="Sign out" title="Sign out">
+    <Button variant="ghost" size="icon" onClick={() => signOut().catch((err) => toast.error(err.message))} aria-label="Sign out" title="Sign out">
       <LogOut aria-hidden="true" />
     </Button>
   );

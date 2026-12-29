@@ -20,15 +20,24 @@ docker compose build backend
 docker run --rm --network none download_manager-backend node --test
 ```
 
-Settings are in `config/config.js`; the environment variables it reads are:
-`REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `OIDC_ISSUER`, `OIDC_AUDIENCE`,
-`OIDC_JWKS_URI`, `ALLOWED_ORIGINS`, `KEEP_FOLDERS`, `READ_ONLY_FOLDERS`.
+Settings are in `config/config.js`, which lists the environment variables it reads.
+Without `OIDC_ISSUER`, sign-in is off and everyone is let in: development only.
 
 ## API
 
-Every request needs `Authorization: Bearer <access token>`, except `/api/health` and
-opening the event stream. Errors are returned as `{ "error": "message" }`. Paths are
-relative to the download folder.
+Every request needs the session cookie, except `/api/health` and `/api/auth/*`. Requests
+that change something must also come from the app's own address (`Origin`), because
+browsers share cookies between all ports of a host. Errors are returned as
+`{ "error": "message" }`. Paths are relative to the download folder.
+
+### Signing in
+
+| Request | Does |
+|---|---|
+| `GET /api/auth/session` | Whether there is a session, and where to sign in |
+| `GET /api/auth/login?returnTo=` | Sends the browser to Authentik |
+| `GET /api/auth/callback` | Where Authentik sends it back; starts the session |
+| `POST /api/auth/logout` | Ends the session here and revokes its token at Authentik |
 
 ### Downloads
 
@@ -64,11 +73,7 @@ Status is one of `queued`, `downloading`, `retrying`, `completed`, `failed`,
 |---|---|
 | `GET /api/storage` | Free and total disk space in bytes |
 | `GET /api/health` | Counts of downloads, queued jobs and connected pages |
-| `POST /api/events/ticket` | A ticket for the event stream, valid once and for 30 seconds |
-| `GET /api/events?ticket=` | The event stream |
-
-`EventSource` cannot send headers, and a token in the address would end up in web
-server logs. That is what the ticket is for. Get a new one for every connection.
+| `GET /api/events` | The event stream. Ends after an hour, so the session is checked again |
 
 ### Events
 
@@ -86,6 +91,8 @@ server logs. That is what the ticket is for. Get a new one for every connection.
 
 | File | Purpose |
 |---|---|
+| `services/authService.js` | Signs in with Authentik; keeps and renews sessions |
+| `services/sessionStore.js` | Sessions in Redis |
 | `services/downloadManager.js` | Runs `aria2c`, follows its output, cancels, retries |
 | `services/queueService.js` | The Redis queue: 3 downloads at once, 3 attempts each |
 | `services/extractionService.js` | Runs and remembers extractions |

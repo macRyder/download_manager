@@ -66,7 +66,7 @@ cd backend && npm test   # needs aria2c and tar; uses temporary folders only
 
 Unfinished downloads are in-memory (and restored from the queue after a restart). Finished downloads are persisted to SQLite at `backend/data/downloads.db` and dropped from memory.
 
-The event stream is opened with a single-use ticket from POST `/api/events/ticket`, because `EventSource` cannot send an Authorization header and tokens must not appear in URLs.
+The backend signs users in (`services/authService.js`): authorization code with PKCE and a client secret, sessions in Redis, and only an HttpOnly cookie in the browser. Never send tokens to the frontend. Requests that change something need `requireSameOrigin`, because cookies are shared between ports.
 
 ### Frontend (`frontend/src/`)
 - **`App.jsx`** — Routes: `/downloads`, `/files?path=...`.
@@ -75,7 +75,7 @@ The event stream is opened with a single-use ticket from POST `/api/events/ticke
 - **`index.css`** — Design tokens for the light and dark themes, exposed as Tailwind classes (`bg-surface`, `text-muted-foreground`, ...). Use these, never raw colours.
 - **`components/ui/`** — Shared controls. Icons come from `lucide-react`; `@/` is an alias for `src/`.
 - **`hooks/useDownloads.js`** — Core hook: loads the list, reloads it whenever the live connection reopens, applies server events, provides `startDownload`, `cancelDownload`, `retryDownload`, `removeDownload`.
-- **`services/events.js`** — The one SSE connection shared by the whole app: tickets, reconnects, heartbeat watchdog.
+- **`services/events.js`** — The one SSE connection shared by the whole app: reconnects, heartbeat watchdog.
 - **`hooks/useServerEvents.js`** — React hooks for server events and connection status.
 - **`services/api.js`** — Centralized axios client. Uses `VITE_API_BASE` env var. All API calls go through here.
 - **`components/downloads/`** — Download rows, the Add download dialog and its folder picker.

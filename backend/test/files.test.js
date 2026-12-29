@@ -5,7 +5,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const FileUtils = require('../utils/fileUtils');
-const TicketService = require('../services/ticketService');
 const FolderPolicy = require('../services/folderPolicy');
 const ExtractionService = require('../services/extractionService');
 const DownloadManager = require('../services/downloadManager');
@@ -48,16 +47,6 @@ test('a damaged archive reports an error and leaves no folder behind', async () 
   fs.writeFileSync(path.join(dir, 'bad.tar.gz'), 'not an archive');
   await assert.rejects(FileUtils.extractArchive(dir, 'bad.tar.gz', () => {}));
   assert.ok(!fs.existsSync(path.join(dir, 'bad')));
-});
-
-test('an event ticket works once and expires', () => {
-  const tickets = new TicketService();
-  const ticket = tickets.issue();
-  assert.equal(tickets.redeem(ticket), true);
-  assert.equal(tickets.redeem(ticket), false);
-  assert.equal(tickets.redeem(undefined), false);
-  const expired = new TicketService(-1);
-  assert.equal(expired.redeem(expired.issue()), false);
 });
 
 test('the main download folder cannot be deleted, renamed or moved', () => {
