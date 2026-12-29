@@ -22,6 +22,7 @@ before(async () => {
       return;
     }
     const start = () => {
+      if (res.destroyed) return; // client left first; a timer would never stop
       res.writeHead(200, headers);
       const timer = setInterval(() => res.write(Buffer.alloc(100000)), 50);
       res.on('close', () => clearInterval(timer));
