@@ -31,6 +31,7 @@ You need Docker with Compose, and an Authentik OAuth2/OpenID provider.
 
    ```
    REDIS_PASSWORD=<a long random password>
+   AUTHENTIK_URL=<the address you open Authentik at, without a / at the end>
    ```
 
 3. In `docker-compose.yml`, set your own values:
@@ -38,8 +39,8 @@ You need Docker with Compose, and an Authentik OAuth2/OpenID provider.
    | Setting | Meaning |
    |---|---|
    | backend volume `/home/hp_server/media` | Where files are saved. The path is also `BASE_DOWNLOAD_DIR` in `backend/config/config.js`. The container writes as user 1000 |
-   | `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URI` | From the Authentik provider; the audience is the client ID |
-   | `VITE_OIDC_BASE`, `VITE_OIDC_CLIENT_ID` | Authentik's address and the client ID |
+   | `OIDC_AUDIENCE`, `VITE_OIDC_CLIENT_ID` | The client ID of the Authentik provider |
+   | `OIDC_JWKS_URI` | Where the backend fetches Authentik's keys. Any address it can reach |
    | `KEEP_FOLDERS` | Folders that cannot be deleted, renamed or moved |
    | `READ_ONLY_FOLDERS` | Folders in which nothing can be changed or added |
 
@@ -51,6 +52,10 @@ You need Docker with Compose, and an Authentik OAuth2/OpenID provider.
 
 **If other apps use folders inside the download folder,** list them in
 `KEEP_FOLDERS` or `READ_ONLY_FOLDERS`. Deleting in this app is permanent.
+
+People already signed in to Authentik go straight in. If this app is opened over
+`https`, `AUTHENTIK_URL` must be `https` too. After changing it, run
+`docker compose up -d --build`.
 
 If `OIDC_ISSUER` is empty, the backend accepts anyone. Only do that for local
 development.

@@ -41,7 +41,38 @@ function generateChallenge(verifier) {
   return base64UrlEncode(sha256.array(verifier));
 }
 
+const SIGNED_OUT = 'dm_signed_out';
+const AUTO_TRIED = 'dm_auto_login';
+
+/**
+ * Whether to go to the sign-in server without asking. Not after signing out, and
+ * only once until a sign-in succeeds, so a failing one cannot loop.
+ */
+export const canSignInAutomatically = () =>
+  !sessionStorage.getItem(SIGNED_OUT) && !sessionStorage.getItem(AUTO_TRIED);
+
+/** False if the sign-in server does not answer, for example without the VPN. */
+async function isServerReachable() {
+  try {
+    await fetch(`${BASE}/-/health/live/`, {
+      mode: 'no-cors', // only whether it answers matters
+      cache: 'no-store',
+      signal: AbortSignal.timeout(6000),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Goes to the sign-in page. Throws if the sign-in server cannot be reached. */
 export async function startLogin() {
+  if (!await isServerReachable()) {
+    throw new Error(`Could not reach the sign-in server (${new URL(BASE).host}). `
+      + 'If it is on a private network such as Tailscale, check that you are connected.');
+  }
+  sessionStorage.setItem(AUTO_TRIED, '1');
+  sessionStorage.removeItem(SIGNED_OUT);
   const { pathname, search } = window.location;
   sessionStorage.setItem('dm_return_to', pathname === '/callback' ? '/' : pathname + search);
   const verifier = generateVerifier();
@@ -86,6 +117,7 @@ export async function handleCallback() {
   if (data.id_token) localStorage.setItem(K.id, data.id_token);
   if (data.expires_in) localStorage.setItem(K.expires, String(Date.now() + data.expires_in * 1000));
 
+  sessionStorage.removeItem(AUTO_TRIED);
   // Back to the page the user was on
   const returnTo = sessionStorage.getItem('dm_return_to') || '/';
   sessionStorage.removeItem('dm_return_to');
@@ -101,7 +133,10 @@ function endSession(reason) {
 }
 
 /** Signs out of this app only; the Authentik session itself stays open. */
-export const signOut = () => endSession('signedOut');
+export function signOut() {
+  sessionStorage.setItem(SIGNED_OUT, '1');
+  endSession('signedOut');
+}
 
 /** Calls listener with 'expired' or 'signedOut'. */
 export function onSessionEnd(listener) {
