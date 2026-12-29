@@ -33,7 +33,10 @@ docker compose build          # rebuild images
 docker compose logs -f        # follow all logs
 ```
 
-There are no tests currently in this project.
+### Tests
+```bash
+cd backend && npm test   # needs aria2c and tar; uses temporary folders only
+```
 
 ## Architecture
 
@@ -42,7 +45,7 @@ There are no tests currently in this project.
 2. `DownloadManager.createDownload()` enqueues a job to BullMQ (status: `queued`)
 3. BullMQ worker picks up the job (max 3 concurrent) → spawns `aria2c` child process
 4. `DownloadManager` parses aria2c stdout for progress, broadcasts updates via `SSEService`
-5. Frontend `useDownloads` hook receives SSE events via `EventSource`, updates state + localStorage
+5. Frontend `useDownloads` hook receives SSE events via `EventSource`, updates state
 6. On failure, BullMQ retries up to 3 times with exponential backoff (5s, 10s, 20s)
 7. On completion/failure/cancel, the download is persisted to SQLite
 8. `DownloadList` renders the current download status
@@ -59,12 +62,15 @@ There are no tests currently in this project.
 - **`utils/fileUtils.js`** — All filesystem operations scoped to `BASE_DOWNLOAD_DIR`.
 - **`config/config.js`** — Port, base download directory, Redis connection, queue settings (concurrency, retries, backoff delay).
 
-Active downloads are in-memory. Finished downloads are persisted to SQLite at `backend/data/downloads.db`.
+Unfinished downloads are in-memory (and restored from the queue after a restart). Finished downloads are persisted to SQLite at `backend/data/downloads.db` and dropped from memory.
+
+The event stream is opened with a single-use ticket from POST `/api/events/ticket`, because `EventSource` cannot send an Authorization header and tokens must not appear in URLs.
 
 ### Frontend (`frontend/src/`)
 - **`App.jsx`** — Thin orchestrator. Uses `useDownloads` hook for all download state and actions.
-- **`hooks/useDownloads.js`** — Core hook: fetches initial data, handles SSE events (including `download_queued` and `download_retrying`), persists to localStorage, provides `startDownload`, `cancelDownload`, `retryDownload`, `removeDownload`.
-- **`hooks/useSSE.js`** — Generic SSE connection hook. Auto-reconnects via browser's built-in `EventSource`.
+- **`hooks/useDownloads.js`** — Core hook: loads the list, reloads it whenever the live connection reopens, applies server events, provides `startDownload`, `cancelDownload`, `retryDownload`, `removeDownload`.
+- **`services/events.js`** — The one SSE connection shared by the whole app: tickets, reconnects, heartbeat watchdog.
+- **`hooks/useServerEvents.js`** — React hooks for server events and connection status.
 - **`services/api.js`** — Centralized axios client. Uses `VITE_API_BASE` env var. All API calls go through here.
 - **`components/DownloadForm.jsx`** — URL input, optional display name, connections count, folder selector.
 - **`components/DownloadList.jsx`** — Renders download cards with progress bars, speed, ETA, status badges (queued/downloading/retrying/completed/failed/cancelled), cancel/retry/remove buttons.

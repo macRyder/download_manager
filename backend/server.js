@@ -8,6 +8,7 @@ const { jwtVerify, createRemoteJWKSet } = require('jose');
 const config = require('./config/config.js');
 const Logger = require('./services/logger.js');
 const DatabaseService = require('./services/database.js');
+const TicketService = require('./services/ticketService.js');
 const SSEService = require('./services/sseService.js');
 const QueueService = require('./services/queueService.js');
 const DownloadManager = require('./services/downloadManager.js');
@@ -30,7 +31,7 @@ app.use(cors({
 }));
 
 // OIDC (Authentik) access-token validation. Disabled when OIDC_ISSUER is unset
-// (local development only). Accepts the token via Bearer header or ?token= (SSE).
+// (local development only).
 const jwks = config.OIDC_JWKS_URI
   ? createRemoteJWKSet(new URL(config.OIDC_JWKS_URI))
   : null;
@@ -38,9 +39,7 @@ const jwks = config.OIDC_JWKS_URI
 async function auth(req, res, next) {
   if (!config.OIDC_ISSUER) return next();
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ')
-    ? header.slice(7)
-    : (req.query.token || '');
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
   try {
     await jwtVerify(token, jwks, {
@@ -75,16 +74,40 @@ const downloadManager = new DownloadManager(
 // Initialize queue — worker calls downloadManager.processDownload()
 const queueService = new QueueService(
   config,
-  (job) => downloadManager.processDownload(job),
-  (job, err) => downloadManager.onDownloadFailed(job, err),
+  {
+    onProcess: (job) => downloadManager.processDownload(job),
+    onRetrying: (job, err) => downloadManager.onDownloadRetrying(job, err),
+    onFailed: (job, err) => downloadManager.onDownloadFailed(job, err),
+  },
   logger
 );
 downloadManager.setQueueService(queueService);
+downloadManager.restoreQueued().catch((err) => {
+  logger.error('Failed to restore queued downloads', { error: err.message });
+});
 
-// SSE endpoint — clients connect here for real-time updates
-// (auth via query token, since EventSource cannot set headers)
-app.get('/api/events', auth, (req, res) => {
+// SSE — clients first get a ticket (normal auth), then open the stream with it,
+// because EventSource cannot set headers.
+const ticketService = new TicketService();
+app.post('/api/events/ticket', auth, (req, res) => {
+  res.json({ ticket: ticketService.issue() });
+});
+app.get('/api/events', (req, res) => {
+  if (!ticketService.redeem(req.query.ticket)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
   sseService.addClient(req, res);
+});
+
+// Free and total space of the disk downloads are saved to
+app.get('/api/storage', auth, async (req, res) => {
+  try {
+    const { bavail, blocks, bsize } = await fs.promises.statfs(config.BASE_DOWNLOAD_DIR);
+    res.json({ free: bavail * bsize, total: blocks * bsize });
+  } catch (err) {
+    logger.error('Failed to read disk space', { error: err.message });
+    res.status(500).json({ error: 'Could not read disk space' });
+  }
 });
 
 // Routes
@@ -104,13 +127,23 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Graceful shutdown
-process.on('SIGINT', async () => {
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
   logger.info('Server shutting down');
-  await queueService.close();
-  logger.close();
-  databaseService.close();
+  try {
+    await downloadManager.shutdown();
+    await queueService.close();
+    databaseService.close();
+    logger.close();
+  } catch (err) {
+    console.error('Error during shutdown:', err);
+  }
   process.exit(0);
-});
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown); // sent by `docker stop`
 
 // Start server
 app.listen(config.PORT, '0.0.0.0', () => {

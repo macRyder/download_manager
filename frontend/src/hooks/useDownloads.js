@@ -1,126 +1,91 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { downloadApi } from '../services/api';
-import { useSSE } from './useSSE';
+import { useServerEvents } from './useServerEvents';
 
-const STORAGE_KEY = 'dm_downloads';
+const FINISHED = ['completed', 'failed', 'cancelled'];
 
-function loadFromStorage() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? JSON.parse(saved) : [];
-  } catch {
-    return [];
-  }
+// Older versions cached the list here, which kept showing downloads the server
+// no longer knew about.
+localStorage.removeItem('dm_downloads');
+
+/** Update a download in place, or add it at the top (the list is newest first). */
+function upsert(list, download) {
+  return list.some(d => d.id === download.id)
+    ? list.map(d => (d.id === download.id ? { ...d, ...download } : d))
+    : [download, ...list];
 }
 
-function saveToStorage(downloads) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(downloads));
-  } catch {
-    // storage full or unavailable — ignore
+function applyEvent(list, data) {
+  const { type, ...fields } = data;
+  const patch = (changes) =>
+    list.map(d => (d.id === data.id ? { ...d, ...changes } : d));
+
+  switch (type) {
+    case 'download_queued':
+    case 'download_started':
+    case 'download_complete':
+      return upsert(list, data.download);
+    case 'download_progress':
+      return patch({ ...fields, status: 'downloading' });
+    case 'download_retrying':
+      return patch({ ...fields, status: 'retrying' });
+    case 'download_cancelled':
+      return patch({ status: 'cancelled', error: null });
+    case 'download_removed':
+      return list.filter(d => d.id !== data.id);
+    case 'history_cleared':
+      return list.filter(d => !FINISHED.includes(d.status));
+    default:
+      return list;
   }
 }
 
 export function useDownloads() {
-  const [downloads, setDownloads] = useState(() => loadFromStorage());
+  const [downloads, setDownloads] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
-  const downloadsRef = useRef(downloads);
+  const [loadError, setLoadError] = useState(null);
+  // Events that arrive while the list is loading, to replay on top of it
+  const pendingEvents = useRef(null);
 
-  // Keep ref in sync and persist to localStorage on every change
-  useEffect(() => {
-    downloadsRef.current = downloads;
-    saveToStorage(downloads);
-  }, [downloads]);
-
-  // Fetch initial data from backend, merge with localStorage
-  useEffect(() => {
-    setIsLoading(true);
-    downloadApi.getAll()
-      .then((serverDownloads) => {
-        // Server is source of truth — merge: server wins for known IDs,
-        // keep local-only entries that are still active (queued/downloading)
-        const serverMap = new Map(serverDownloads.map(d => [d.id, d]));
-        const localOnly = downloadsRef.current.filter(
-          d => !serverMap.has(d.id) && ['queued', 'downloading'].includes(d.status)
-        );
-        setDownloads([...serverDownloads, ...localOnly]);
-      })
-      .catch(err => console.error('Error fetching downloads:', err))
-      .finally(() => setIsLoading(false));
+  const reload = useCallback(async () => {
+    const pending = [];
+    pendingEvents.current = pending;
+    try {
+      const list = await downloadApi.getAll();
+      if (pendingEvents.current !== pending) return; // a newer reload took over
+      setDownloads(pending.reduce(applyEvent, list));
+      setLoadError(null);
+    } catch (err) {
+      if (pendingEvents.current === pending) setLoadError(err);
+    } finally {
+      if (pendingEvents.current === pending) {
+        pendingEvents.current = null;
+        setIsLoading(false);
+      }
+    }
   }, []);
 
-  // Handle real-time SSE events
-  useSSE((data) => {
-    switch (data.type) {
-      case 'download_queued':
-        setDownloads(prev => {
-          const exists = prev.some(d => d.id === data.download.id);
-          return exists
-            ? prev.map(d => d.id === data.download.id ? { ...d, ...data.download } : d)
-            : [...prev, data.download];
-        });
-        break;
-      case 'download_started':
-        setDownloads(prev => {
-          const exists = prev.some(d => d.id === data.download.id);
-          return exists
-            ? prev.map(d => d.id === data.download.id ? { ...d, ...data.download, status: 'downloading' } : d)
-            : [...prev, { ...data.download, status: 'downloading' }];
-        });
-        break;
-      case 'download_progress':
-        setDownloads(prev =>
-          prev.map(d =>
-            d.id === data.id
-              ? { ...d, status: 'downloading', progress: data.progress, speed: data.speed, eta: data.eta }
-              : d
-          )
-        );
-        break;
-      case 'download_complete':
-        setDownloads(prev =>
-          prev.map(d =>
-            d.id === data.id
-              ? { ...d, status: data.status, progress: data.status === 'completed' ? 100 : d.progress, error: data.error }
-              : d
-          )
-        );
-        break;
-      case 'download_cancelled':
-        setDownloads(prev =>
-          prev.map(d =>
-            d.id === data.id ? { ...d, status: 'cancelled' } : d
-          )
-        );
-        break;
-      case 'download_retrying':
-        setDownloads(prev =>
-          prev.map(d =>
-            d.id === data.id
-              ? { ...d, status: 'retrying', progress: 0, error: null, attempt: data.attempt, maxAttempts: data.maxAttempts }
-              : d
-          )
-        );
-        break;
+  // Do not make the list wait for the live connection
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  useServerEvents((data) => {
+    if (data.type === 'connected') {
+      reload();
+      return;
     }
+    pendingEvents.current?.push(data);
+    setDownloads(prev => applyEvent(prev, data));
   });
 
-  const startDownload = useCallback(async (url, folder, connections, name = '') => {
-    await downloadApi.start(url, folder, connections, name);
-  }, []);
-
-  const cancelDownload = useCallback(async (id) => {
-    await downloadApi.cancel(id);
-  }, []);
-
-  const retryDownload = useCallback(async (id) => {
-    await downloadApi.retry(id);
-  }, []);
-
-  const removeDownload = useCallback(async (id) => {
-    await downloadApi.removeFromHistory(id);
-    setDownloads(prev => prev.filter(d => d.id !== id));
-  }, []);
-
-  return { downloads, isLoading, startDownload, cancelDownload, retryDownload, removeDownload };
+  return {
+    downloads,
+    isLoading,
+    loadError,
+    startDownload: downloadApi.start,
+    cancelDownload: downloadApi.cancel,
+    retryDownload: downloadApi.retry,
+    removeDownload: downloadApi.removeFromHistory,
+  };
 }

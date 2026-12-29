@@ -3,6 +3,9 @@ class SSEService {
     this.clients = new Set();
     this.logger = logger;
     this._clientIdCounter = 0;
+    // Lets clients notice a connection that died without closing
+    this._heartbeat = setInterval(() => this.broadcast({ type: 'heartbeat' }), 20000);
+    this._heartbeat.unref();
   }
 
   addClient(req, res) {
@@ -41,11 +44,14 @@ class SSEService {
     const payload = `data: ${JSON.stringify(data)}\n\n`;
     const clientCount = this.clients.size;
 
-    this.logger.sse('broadcast', {
-      type: data.type,
-      id: data.id || data.download?.id || null,
-      clients: clientCount,
-    });
+    // Progress and heartbeats arrive constantly and would flood the log
+    if (!['download_progress', 'heartbeat'].includes(data.type)) {
+      this.logger.sse('broadcast', {
+        type: data.type,
+        id: data.id || data.download?.id || null,
+        clients: clientCount,
+      });
+    }
 
     let failures = 0;
     for (const client of this.clients) {
@@ -73,12 +79,20 @@ class SSEService {
     this.broadcast({ type: 'download_started', download });
   }
 
-  broadcastDownloadProgress(id, progress, speed, eta) {
-    this.broadcast({ type: 'download_progress', id, progress, speed, eta });
+  broadcastDownloadProgress({ id, name, filename, progress, speed, eta, downloaded, total }) {
+    this.broadcast({
+      type: 'download_progress', id, name, filename, progress, speed, eta, downloaded, total,
+    });
   }
 
-  broadcastDownloadComplete(id, status, error = null) {
-    this.broadcast({ type: 'download_complete', id, status, error });
+  broadcastDownloadComplete(download) {
+    this.broadcast({
+      type: 'download_complete',
+      id: download.id,
+      status: download.status,
+      error: download.error || null,
+      download,
+    });
   }
 
   broadcastDownloadCancelled(id) {

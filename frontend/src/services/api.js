@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { getAccessToken, refreshAccessToken } from '../auth';
+import { getAccessToken, isAuthEnabled, refreshAccessToken } from '../auth';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
@@ -15,30 +15,27 @@ client.interceptors.request.use((config) => {
   return config;
 });
 
-// On a 401, attempt a token refresh and retry once.
-let refreshing = null;
+// On a 401, renew the access token and retry once.
 client.interceptors.response.use(
   (r) => r,
   async (err) => {
     const orig = err.config;
-    if (err.response && err.response.status === 401 && !orig._retried) {
-      orig._retried = true;
-      try {
-        refreshing = refreshing || refreshAccessToken();
-        const token = await refreshing;
-        refreshing = null;
-        if (token) {
-          orig.headers = orig.headers || {};
-          orig.headers.Authorization = `Bearer ${token}`;
-          return client(orig);
-        }
-      } catch {
-        refreshing = null;
-      }
-    }
-    return Promise.reject(err);
+    if (err.response?.status !== 401 || !isAuthEnabled() || orig._retried) throw err;
+    orig._retried = true;
+    const rejected = String(orig.headers.Authorization || '').replace('Bearer ', '');
+    const token = await refreshAccessToken(rejected);
+    if (!token) throw err;
+    return client(orig); // the request interceptor attaches the new token
   }
 );
+
+/** A message to show the user for a failed request. */
+export function getErrorMessage(err) {
+  if (err.response?.data?.error && err.response.status !== 401) return err.response.data.error;
+  if (err.response?.status === 401) return 'Your session has expired. Sign in again.';
+  if (err.response) return `The server returned an error (${err.response.status}).`;
+  return 'Could not reach the server. Check your connection and try again.';
+}
 
 export const downloadApi = {
   getAll: () => client.get('/download').then(r => r.data),
@@ -67,10 +64,10 @@ export const folderApi = {
     client.post('/folders/extract', { itemPath }),
 };
 
-// SSE endpoint. EventSource cannot set headers, so pass the token via query.
-export const getEventsUrl = () => {
-  const token = getAccessToken();
-  return token
-    ? `${API_BASE}/events?token=${encodeURIComponent(token)}`
-    : `${API_BASE}/events`;
+export const eventsApi = {
+  getTicket: () => client.post('/events/ticket').then(r => r.data.ticket),
 };
+
+// EventSource cannot set headers, so the stream is opened with a single-use ticket.
+export const getEventsUrl = (ticket) =>
+  `${API_BASE}/events?ticket=${encodeURIComponent(ticket)}`;

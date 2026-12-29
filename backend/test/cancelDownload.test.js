@@ -6,9 +6,10 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const DownloadManager = require('../services/downloadManager');
+const DatabaseService = require('../services/database');
 
 const ORIGINAL = 'the file the user already had';
-let server, base, dir, manager, events, removedJobs;
+let server, base, dir, db, manager, events, removedJobs;
 
 before(async () => {
   server = http.createServer((req, res) => {
@@ -46,12 +47,12 @@ beforeEach(() => {
   const sse = {
     broadcast: (e) => events.push(e),
     broadcastDownloadStarted: (d) => events.push({ type: 'started', id: d.id }),
-    broadcastDownloadProgress: record('progress'),
-    broadcastDownloadComplete: record('complete'),
+    broadcastDownloadProgress: (d) => events.push({ type: 'progress', id: d.id }),
+    broadcastDownloadComplete: (d) => events.push({ type: 'complete', id: d.id }),
     broadcastDownloadCancelled: record('cancelled'),
   };
   const logger = { download() {}, downloadError() {}, error() {} };
-  const db = { saveDownload() {}, deleteDownload() {} };
+  db = new DatabaseService(':memory:');
   manager = new DownloadManager(dir, sse, { DEFAULT_CONNECTIONS: 1 }, db, logger);
   manager.setQueueService({
     addDownload: async () => 'job-1',
@@ -59,7 +60,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
 
 const jobFor = (url, id = 'd1') => ({
   data: { downloadId: id, url: base + url, folder: '', connections: 1, name: '' },
@@ -145,6 +149,18 @@ test('a finished download cannot be cancelled and its file is kept', async () =>
   await manager.processDownload(jobFor('/small/file.bin'));
   assert.throws(() => manager.cancelDownload('d1'), /already completed/);
   assert.equal(fs.readFileSync(path.join(dir, 'file.bin'), 'utf8'), 'done');
+});
+
+test('cancelling does not delete a file another download of the same URL finished', async () => {
+  const file = path.join(dir, 'file.bin');
+  fs.writeFileSync(file, 'finished by the first download');
+  const first = { id: 'a', url: base, status: 'completed', outputPath: file };
+  const second = { id: 'b', url: base, status: 'downloading', outputPath: file };
+  manager.downloads.set('a', first).set('b', second);
+  manager._releaseSharedFile(first);
+  manager._finish(first);
+  manager.cancelDownload('b');
+  assert.ok(fs.existsSync(file));
 });
 
 test('a path split across output chunks is still recognised', () => {

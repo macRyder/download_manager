@@ -107,7 +107,7 @@ function DownloadList({ downloads, onCancel, onRetry, onRemove, isLoading, isMod
               )}
 
               <div className="download-actions">
-                {(download.status === 'downloading' || download.status === 'queued') && (
+                {['downloading', 'queued', 'retrying'].includes(download.status) && (
                   <button
                     className="btn-cancel"
                     onClick={() => onCancel(download.id)}

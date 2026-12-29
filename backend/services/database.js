@@ -22,15 +22,21 @@ class DatabaseService {
         method TEXT DEFAULT 'aria2c',
         error TEXT,
         started_at INTEGER,
-        finished_at INTEGER
+        finished_at INTEGER,
+        connections INTEGER
       )
     `);
+    // Added later: databases created by older versions lack this column
+    const columns = this.db.prepare('PRAGMA table_info(downloads)').all();
+    if (!columns.some((c) => c.name === 'connections')) {
+      this.db.exec('ALTER TABLE downloads ADD COLUMN connections INTEGER');
+    }
   }
 
   saveDownload(download) {
     const stmt = this.db.prepare(`
-      INSERT OR REPLACE INTO downloads (id, url, name, filename, folder, status, total, downloaded, method, error, started_at, finished_at)
-      VALUES (@id, @url, @name, @filename, @folder, @status, @total, @downloaded, @method, @error, @startedAt, @finishedAt)
+      INSERT OR REPLACE INTO downloads (id, url, name, filename, folder, status, total, downloaded, method, error, started_at, finished_at, connections)
+      VALUES (@id, @url, @name, @filename, @folder, @status, @total, @downloaded, @method, @error, @startedAt, @finishedAt, @connections)
     `);
     stmt.run({
       id: download.id,
@@ -44,7 +50,8 @@ class DatabaseService {
       method: download.method || 'aria2c',
       error: download.error || null,
       startedAt: download.startTime || null,
-      finishedAt: Date.now()
+      finishedAt: download.finishedAt || Date.now(),
+      connections: download.connections || null
     });
   }
 

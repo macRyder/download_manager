@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const StreamZip = require('node-stream-zip');
 const zlib = require('zlib');
 const { pipeline } = require('stream/promises');
@@ -61,15 +61,24 @@ class FileUtils {
     }
   }
 
-  static listDirectory(basePath, relativePath = '') {
+  static async listDirectory(basePath, relativePath = '') {
     const fullPath = FileUtils.resolveExistingWithin(basePath, relativePath);
     try {
-      const items = fs.readdirSync(fullPath, { withFileTypes: true })
-        .map(item => ({
-          name: item.name,
-          path: path.join(relativePath, item.name),
-          isDirectory: item.isDirectory()
-        }));
+      const entries = await fs.promises.readdir(fullPath, { withFileTypes: true });
+      const items = await Promise.all(entries.map(async (entry) => {
+        // lstat: a link is described as itself, and a broken one still lists
+        const stat = await fs.promises.lstat(path.join(fullPath, entry.name)).catch(() => null);
+        const isDirectory = entry.isDirectory();
+        return {
+          name: entry.name,
+          path: path.join(relativePath, entry.name),
+          isDirectory,
+          size: stat && !isDirectory ? stat.size : null,
+          modifiedAt: stat ? stat.mtimeMs : null,
+        };
+      }));
+      items.sort((a, b) => (b.isDirectory - a.isDirectory)
+        || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
       return { items, currentPath: relativePath };
     } catch (error) {
       throw new Error(`Failed to read directory: ${error.message}`);
@@ -198,11 +207,11 @@ class FileUtils {
       if (lower.endsWith('.zip')) {
         return await FileUtils._extractZip(fullPath, outputDir, onProgress);
       } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
-        return FileUtils._extractTarGz(fullPath, outputDir, onProgress);
+        return await FileUtils._extractTar(fullPath, outputDir, onProgress, 'z');
       } else if (lower.endsWith('.tar.bz2')) {
-        return FileUtils._extractTarBz2(fullPath, outputDir, onProgress);
+        return await FileUtils._extractTar(fullPath, outputDir, onProgress, 'j');
       } else if (lower.endsWith('.tar')) {
-        return FileUtils._extractTar(fullPath, outputDir, onProgress);
+        return await FileUtils._extractTar(fullPath, outputDir, onProgress);
       } else if (lower.endsWith('.gz')) {
         await FileUtils._extractGz(fullPath, outputDir, baseName);
         if (onProgress) onProgress(100, 1, 1);
@@ -254,26 +263,25 @@ class FileUtils {
     }
   }
 
-  static _extractTarGz(archivePath, outputDir, onProgress) {
+  /**
+   * Extract with tar in a child process, so a large archive does not block
+   * everything else. compression: '' | 'z' (gzip) | 'j' (bzip2).
+   */
+  static async _extractTar(archivePath, outputDir, onProgress, compression = '') {
     if (onProgress) onProgress(0, 0, 0);
-    execFileSync('tar', ['-xzf', archivePath, '-C', outputDir], { timeout: 300000 });
-    const items = fs.readdirSync(outputDir, { recursive: true });
-    if (onProgress) onProgress(100, items.length, items.length);
-    return { outputDir, fileCount: items.length };
-  }
-
-  static _extractTarBz2(archivePath, outputDir, onProgress) {
-    if (onProgress) onProgress(0, 0, 0);
-    execFileSync('tar', ['-xjf', archivePath, '-C', outputDir], { timeout: 300000 });
-    const items = fs.readdirSync(outputDir, { recursive: true });
-    if (onProgress) onProgress(100, items.length, items.length);
-    return { outputDir, fileCount: items.length };
-  }
-
-  static _extractTar(archivePath, outputDir, onProgress) {
-    if (onProgress) onProgress(0, 0, 0);
-    execFileSync('tar', ['-xf', archivePath, '-C', outputDir], { timeout: 300000 });
-    const items = fs.readdirSync(outputDir, { recursive: true });
+    await new Promise((resolve, reject) => {
+      const tar = spawn('tar', [`-x${compression}f`, archivePath, '-C', outputDir], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderr = '';
+      tar.stderr.on('data', (data) => { stderr = (stderr + data).slice(-500); });
+      tar.on('error', reject);
+      tar.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(stderr.trim().split('\n').pop() || `tar exited with code ${code}`));
+      });
+    });
+    const items = await fs.promises.readdir(outputDir, { recursive: true });
     if (onProgress) onProgress(100, items.length, items.length);
     return { outputDir, fileCount: items.length };
   }
