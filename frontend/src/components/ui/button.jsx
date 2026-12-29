@@ -8,6 +8,7 @@ const styles = cva(
       variant: {
         primary: 'bg-primary text-on-primary hover:bg-primary-hover',
         secondary: 'border border-input bg-surface text-foreground hover:bg-muted',
+        destructive: 'bg-destructive text-on-destructive hover:bg-destructive-hover',
         ghost: 'text-muted-foreground hover:bg-muted hover:text-foreground',
       },
       size: {

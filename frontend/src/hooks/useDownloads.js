@@ -83,9 +83,11 @@ export function useDownloads() {
     downloads,
     isLoading,
     loadError,
+    reload,
     startDownload: downloadApi.start,
     cancelDownload: downloadApi.cancel,
     retryDownload: downloadApi.retry,
     removeDownload: downloadApi.removeFromHistory,
+    clearFinished: downloadApi.clearHistory,
   };
 }

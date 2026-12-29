@@ -1,17 +1,17 @@
 import { Fragment, useEffect, useState } from 'react';
-import { Link, useOutletContext, useSearchParams } from 'react-router';
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import { ChevronRight, File, FileArchive, Folder, FolderOpen } from 'lucide-react';
+import FolderPickerModal from '@/components/FolderPickerModal';
 import Notice from '@/components/Notice';
 import PageHeader from '@/components/PageHeader';
 import StorageMeter from '@/components/StorageMeter';
 import { Button } from '@/components/ui/button';
 import { useServerEvents } from '@/hooks/useServerEvents';
-import { isArchive } from '@/lib/files';
+import { folderLink, isArchive } from '@/lib/files';
 import { formatBytes, formatDate, formatDateTime } from '@/lib/format';
 import { folderApi, getErrorMessage } from '@/services/api';
 
 const CHANGES_FILES = ['connected', 'download_complete', 'download_cancelled', 'extraction_complete'];
-const folderLink = (path) => (path ? `/files?${new URLSearchParams({ path })}` : '/files');
 
 function Breadcrumbs({ path }) {
   const names = path.split('/').filter(Boolean);
@@ -89,7 +89,9 @@ function ItemRow({ item }) {
 }
 
 export default function FilesPage() {
-  const { storage } = useOutletContext();
+  const { storage, extractions } = useOutletContext();
+  const navigate = useNavigate();
+  const [isManaging, setIsManaging] = useState(false);
   const [params] = useSearchParams();
   const path = params.get('path') || '';
   // Remembers which folder it belongs to, so a slow answer never shows in another folder
@@ -112,7 +114,9 @@ export default function FilesPage() {
   const { items, error } = result.path === path ? result : {};
   return (
     <>
-      <PageHeader title="Files" />
+      <PageHeader title="Files">
+        <Button variant="secondary" onClick={() => setIsManaging(true)}>Manage files</Button>
+      </PageHeader>
       {/* On larger screens this is in the sidebar */}
       <div className="mb-4 md:hidden"><StorageMeter storage={storage} /></div>
       <Breadcrumbs path={path} />
@@ -133,6 +137,24 @@ export default function FilesPage() {
           {items.map(item => <ItemRow key={item.path} item={item} />)}
         </ul>
       )}
+      {/* Rename, move, delete and extract, until they are built into this page */}
+      <FolderPickerModal
+        isOpen={isManaging}
+        onClose={() => {
+          setIsManaging(false);
+          refresh();
+        }}
+        currentFolder={path}
+        onSelectFolder={(next) => navigate(folderLink(next), { replace: true })}
+        onCreateFolder={async (name, parent) => {
+          try {
+            await folderApi.create(name, parent);
+          } catch (err) {
+            alert('Failed to create folder: ' + getErrorMessage(err));
+          }
+        }}
+        {...extractions}
+      />
     </>
   );
 }

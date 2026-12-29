@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router';
 import { ArrowDownToLine, Folder, LogOut } from 'lucide-react';
+import { Toaster } from 'sonner';
 import { isAuthEnabled, signOut } from '@/auth';
 import { useDownloads } from '@/hooks/useDownloads';
 import { useExtractions } from '@/hooks/useExtractions';
@@ -87,6 +88,20 @@ export default function AppShell() {
       >
         <Outlet context={{ downloads, extractions, storage }} />
       </main>
+
+      <Toaster
+        position="bottom-center"
+        mobileOffset={{ bottom: 'calc(5rem + env(safe-area-inset-bottom))' }}
+        toastOptions={{
+          style: {
+            background: 'var(--foreground)',
+            color: 'var(--background)',
+            border: 'none',
+            fontFamily: 'var(--font-sans)',
+            fontSize: '1rem',
+          },
+        }}
+      />
 
       <nav
         aria-label="Main"
