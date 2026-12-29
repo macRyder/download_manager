@@ -67,7 +67,11 @@ Unfinished downloads are in-memory (and restored from the queue after a restart)
 The event stream is opened with a single-use ticket from POST `/api/events/ticket`, because `EventSource` cannot send an Authorization header and tokens must not appear in URLs.
 
 ### Frontend (`frontend/src/`)
-- **`App.jsx`** — Thin orchestrator. Uses `useDownloads` hook for all download state and actions.
+- **`App.jsx`** — Routes: `/downloads`, `/files?path=...`.
+- **`components/AppShell.jsx`** — Navigation (sidebar, or bottom bar on phones). Holds the downloads, extractions and disk space state so it survives page changes; pages read it with `useOutletContext()`.
+- **`pages/`** — One component per route.
+- **`index.css`** — Design tokens for the light and dark themes, exposed as Tailwind classes (`bg-surface`, `text-muted-foreground`, ...). Use these, never raw colours. `App.css` and `styles/` are older styles that go away as screens are rebuilt.
+- **`components/ui/`** — Shared controls. Icons come from `lucide-react`; `@/` is an alias for `src/`.
 - **`hooks/useDownloads.js`** — Core hook: loads the list, reloads it whenever the live connection reopens, applies server events, provides `startDownload`, `cancelDownload`, `retryDownload`, `removeDownload`.
 - **`services/events.js`** — The one SSE connection shared by the whole app: tickets, reconnects, heartbeat watchdog.
 - **`hooks/useServerEvents.js`** — React hooks for server events and connection status.
@@ -75,10 +79,9 @@ The event stream is opened with a single-use ticket from POST `/api/events/ticke
 - **`components/DownloadForm.jsx`** — URL input, optional display name, connections count, folder selector.
 - **`components/DownloadList.jsx`** — Renders download cards with progress bars, speed, ETA, status badges (queued/downloading/retrying/completed/failed/cancelled), cancel/retry/remove buttons.
 - **`components/FolderPickerModal.jsx`** — Modal for browsing the server's folder tree. Supports create, rename, delete, and move operations.
-- **`components/FileBrowser.jsx`** and **`components/FileManagerModal.jsx`** — Legacy, not rendered anywhere.
 
 ### API URL Configuration
-- **Local dev**: Set in `frontend/.env.development` → `VITE_API_BASE=http://192.168.1.9:5000/api`
+- **Local dev**: Vite forwards `/api` to `DEV_API_TARGET` (default `http://localhost:5000`).
 - **Docker**: Frontend nginx proxies `/api` to backend container — no hardcoded IP needed. Build arg `VITE_API_BASE=/api`.
 - **`services/api.js`** reads `import.meta.env.VITE_API_BASE` with fallback to `/api`.
 

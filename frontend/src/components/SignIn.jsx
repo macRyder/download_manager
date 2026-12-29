@@ -1,13 +1,17 @@
 import { startLogin } from '../auth';
+import AuthCard from './AuthCard';
+import { Button } from './ui/button';
 
-export default function SignIn({ expired = false }) {
+const MESSAGES = {
+  expired: 'Your session has expired. Sign in again to continue.',
+  signedOut: 'You are signed out of this app.',
+};
+
+export default function SignIn({ reason }) {
   return (
-    <div className="unlock">
-      <div className="unlock-form">
-        <h1>Download Manager</h1>
-        <p>{expired ? 'Your session has expired. Sign in again to continue.' : 'Sign in to continue.'}</p>
-        <button type="button" onClick={startLogin}>Sign In</button>
-      </div>
-    </div>
+    <AuthCard>
+      <p className="text-muted-foreground">{MESSAGES[reason] || 'Sign in to continue.'}</p>
+      <Button onClick={startLogin}>Sign in</Button>
+    </AuthCard>
   );
 }

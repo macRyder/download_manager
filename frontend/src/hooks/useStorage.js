@@ -1,0 +1,18 @@
+import { useState } from 'react';
+import { storageApi } from '../services/api';
+import { useServerEvents } from './useServerEvents';
+
+const CHANGES_SPACE = [
+  'connected', 'download_started', 'download_complete', 'download_cancelled', 'extraction_complete',
+];
+
+/** Free and total disk space, or null until known. Only informative, so errors are ignored. */
+export function useStorage() {
+  const [storage, setStorage] = useState(null);
+  useServerEvents((data) => {
+    if (CHANGES_SPACE.includes(data.type)) {
+      storageApi.get().then(setStorage).catch(() => {});
+    }
+  });
+  return storage;
+}

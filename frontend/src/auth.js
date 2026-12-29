@@ -42,6 +42,8 @@ function generateChallenge(verifier) {
 }
 
 export async function startLogin() {
+  const { pathname, search } = window.location;
+  sessionStorage.setItem('dm_return_to', pathname === '/callback' ? '/' : pathname + search);
   const verifier = generateVerifier();
   sessionStorage.setItem('pkce_verifier', verifier);
   const challenge = generateChallenge(verifier);
@@ -84,20 +86,28 @@ export async function handleCallback() {
   if (data.id_token) localStorage.setItem(K.id, data.id_token);
   if (data.expires_in) localStorage.setItem(K.expires, String(Date.now() + data.expires_in * 1000));
 
-  window.location.replace('/');
+  // Back to the page the user was on
+  const returnTo = sessionStorage.getItem('dm_return_to') || '/';
+  sessionStorage.removeItem('dm_return_to');
+  window.location.replace(returnTo);
 }
 
-const EXPIRED_EVENT = 'dm:session-expired';
+const SESSION_END = 'dm:session-end';
 
 /** Forget the session and tell the app to show the sign-in page. */
-function expireSession() {
+function endSession(reason) {
   clearAuth();
-  window.dispatchEvent(new Event(EXPIRED_EVENT));
+  window.dispatchEvent(new CustomEvent(SESSION_END, { detail: reason }));
 }
 
-export function onSessionExpired(listener) {
-  window.addEventListener(EXPIRED_EVENT, listener);
-  return () => window.removeEventListener(EXPIRED_EVENT, listener);
+/** Signs out of this app only; the Authentik session itself stays open. */
+export const signOut = () => endSession('signedOut');
+
+/** Calls listener with 'expired' or 'signedOut'. */
+export function onSessionEnd(listener) {
+  const handle = (e) => listener(e.detail);
+  window.addEventListener(SESSION_END, handle);
+  return () => window.removeEventListener(SESSION_END, handle);
 }
 
 async function requestNewToken(rejectedToken) {
@@ -107,7 +117,7 @@ async function requestNewToken(rejectedToken) {
 
   const rt = getRefreshToken();
   if (!rt) {
-    expireSession();
+    endSession('expired');
     return null;
   }
 
@@ -122,7 +132,7 @@ async function requestNewToken(rejectedToken) {
   });
   if (res.status === 400 || res.status === 401) {
     if (getRefreshToken() !== rt) return getAccessToken(); // another tab won the race
-    expireSession();
+    endSession('expired');
     return null;
   }
   // Sign-in server unavailable: keep the session so a later attempt can succeed
