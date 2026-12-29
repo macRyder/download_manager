@@ -64,6 +64,17 @@ class QueueService {
     return true;
   }
 
+  /**
+   * Remove a job that has not started. A running job is locked by its worker
+   * and cannot be removed; it ends when its process does.
+   */
+  async removeJob(jobId) {
+    const job = await this.queue.getJob(jobId);
+    if (!job || await job.isActive()) return false;
+    await job.remove();
+    return true;
+  }
+
   async getQueueStatus() {
     const [waiting, active, failed, delayed] = await Promise.all([
       this.queue.getWaitingCount(),
