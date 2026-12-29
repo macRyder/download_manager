@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import '../styles/FolderPickerModal.css';
-import { folderApi, getEventsUrl } from '../services/api';
+import { folderApi } from '../services/api';
+import { useServerEvents } from '../hooks/useServerEvents';
 
 const ARCHIVE_EXTENSIONS = ['.zip', '.tar.gz', '.tgz', '.tar.bz2', '.tar', '.gz'];
 
@@ -22,81 +23,6 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
   const [extractions, setExtractions] = useState([]);
   const [notification, setNotification] = useState(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      loadContents();
-    }
-  }, [currentFolder, isOpen]);
-
-  // Lock body scroll while the modal is open
-  useEffect(() => {
-    if (!isOpen) return;
-    const original = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = original;
-    };
-  }, [isOpen]);
-
-  // Listen to SSE extraction events
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const es = new EventSource(getEventsUrl());
-
-    es.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-
-      if (data.type === 'extraction_started') {
-        setExtractions(prev => [
-          ...prev,
-          {
-            id: data.extractionId,
-            filename: data.filename,
-            itemPath: data.itemPath,
-            status: 'extracting',
-            percent: 0,
-            extracted: 0,
-            total: 0,
-          },
-        ]);
-        // Auto-switch to extractions tab when a new extraction starts
-        setActiveTab('extractions');
-      } else if (data.type === 'extraction_progress') {
-        setExtractions(prev =>
-          prev.map(e =>
-            e.id === data.extractionId
-              ? { ...e, percent: data.percent, extracted: data.extracted, total: data.total }
-              : e
-          )
-        );
-      } else if (data.type === 'extraction_complete') {
-        setExtractions(prev =>
-          prev.map(e =>
-            e.id === data.extractionId
-              ? { ...e, status: 'complete', percent: 100, fileCount: data.fileCount }
-              : e
-          )
-        );
-        setNotification({ type: 'success', message: `"${data.filename}" extracted successfully (${data.fileCount} files)` });
-        setTimeout(() => setNotification(null), 5000);
-        loadContents();
-      } else if (data.type === 'extraction_failed') {
-        setExtractions(prev =>
-          prev.map(e =>
-            e.id === data.extractionId
-              ? { ...e, status: 'failed', error: data.error }
-              : e
-          )
-        );
-        setNotification({ type: 'error', message: `Failed to extract "${data.filename}": ${data.error}` });
-        setTimeout(() => setNotification(null), 8000);
-      }
-    };
-
-    return () => es.close();
-  }, [isOpen]);
-
   const loadContents = useCallback(async () => {
     setLoading(true);
     try {
@@ -109,6 +35,71 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
     }
   }, [currentFolder]);
 
+  useEffect(() => {
+    if (isOpen) {
+      loadContents();
+    }
+  }, [loadContents, isOpen]);
+
+  // Lock body scroll while the modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const original = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = original;
+    };
+  }, [isOpen]);
+
+  // Keeps listening while the window is closed, so progress is never missed
+  useServerEvents((data) => {
+    if (data.type === 'extraction_started') {
+      setExtractions(prev => [
+        ...prev,
+        {
+          id: data.extractionId,
+          filename: data.filename,
+          itemPath: data.itemPath,
+          status: 'extracting',
+          percent: 0,
+          extracted: 0,
+          total: 0,
+        },
+      ]);
+      // Auto-switch to extractions tab when a new extraction starts
+      setActiveTab('extractions');
+    } else if (data.type === 'extraction_progress') {
+      setExtractions(prev =>
+        prev.map(e =>
+          e.id === data.extractionId
+            ? { ...e, percent: data.percent, extracted: data.extracted, total: data.total }
+            : e
+        )
+      );
+    } else if (data.type === 'extraction_complete') {
+      setExtractions(prev =>
+        prev.map(e =>
+          e.id === data.extractionId
+            ? { ...e, status: 'complete', percent: 100, fileCount: data.fileCount }
+            : e
+        )
+      );
+      setNotification({ type: 'success', message: `"${data.filename}" extracted successfully (${data.fileCount} files)` });
+      setTimeout(() => setNotification(null), 5000);
+      if (isOpen) loadContents();
+    } else if (data.type === 'extraction_failed') {
+      setExtractions(prev =>
+        prev.map(e =>
+          e.id === data.extractionId
+            ? { ...e, status: 'failed', error: data.error }
+            : e
+        )
+      );
+      setNotification({ type: 'error', message: `Failed to extract "${data.filename}": ${data.error}` });
+      setTimeout(() => setNotification(null), 8000);
+    }
+  });
+
   const navigateIntoFolder = (folderPath) => {
     onSelectFolder(folderPath);
   };
@@ -118,10 +109,10 @@ function FolderPickerModal({ isOpen, onClose, onSelectFolder, currentFolder, onC
     onClose();
   };
 
-  const handleCreateFolder = (e) => {
+  const handleCreateFolder = async (e) => {
     e.preventDefault();
     if (newFolderName.trim()) {
-      onCreateFolder(newFolderName, currentFolder);
+      await onCreateFolder(newFolderName, currentFolder);
       setNewFolderName('');
       setShowCreateForm(false);
       loadContents();

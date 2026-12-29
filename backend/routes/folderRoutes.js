@@ -18,11 +18,11 @@ function createFolderRoutes(baseDir, sseService, logger) {
   });
 
   // List directory contents (files and folders)
-  router.get('/list', (req, res) => {
+  router.get('/list', async (req, res) => {
     const basePath = req.query.path || '';
 
     try {
-      const result = FileUtils.listDirectory(baseDir, basePath);
+      const result = await FileUtils.listDirectory(baseDir, basePath);
       res.json(result);
     } catch (error) {
       res.status(400).json({ error: error.message });

@@ -51,7 +51,9 @@ export async function startLogin() {
     code_challenge: challenge,
     code_challenge_method: 'S256',
     redirect_uri: REDIRECT_URI,
-    scope: 'openid profile email',
+    // offline_access is what makes Authentik issue a refresh token. It is ignored
+    // if not enabled for this app; the user then signs in again on expiry.
+    scope: 'openid profile email offline_access',
   });
   window.location.assign(`${BASE}/application/o/authorize/?${params.toString()}`);
 }
@@ -85,30 +87,64 @@ export async function handleCallback() {
   window.location.replace('/');
 }
 
-export async function refreshAccessToken() {
+const EXPIRED_EVENT = 'dm:session-expired';
+
+/** Forget the session and tell the app to show the sign-in page. */
+function expireSession() {
+  clearAuth();
+  window.dispatchEvent(new Event(EXPIRED_EVENT));
+}
+
+export function onSessionExpired(listener) {
+  window.addEventListener(EXPIRED_EVENT, listener);
+  return () => window.removeEventListener(EXPIRED_EVENT, listener);
+}
+
+async function requestNewToken(rejectedToken) {
+  // Another tab may already have renewed the session
+  const current = getAccessToken();
+  if (current && current !== rejectedToken) return current;
+
   const rt = getRefreshToken();
-  if (!rt) return null;
-  const body = new URLSearchParams({
-    grant_type: 'refresh_token',
-    refresh_token: rt,
-    client_id: CLIENT_ID,
-  });
-  try {
-    const res = await fetch(`${BASE}/application/o/token/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-    });
-    if (!res.ok) {
-      clearAuth();
-      return null;
-    }
-    const data = await res.json();
-    if (data.access_token) localStorage.setItem(K.access, data.access_token);
-    if (data.refresh_token) localStorage.setItem(K.refresh, data.refresh_token);
-    if (data.expires_in) localStorage.setItem(K.expires, String(Date.now() + data.expires_in * 1000));
-    return data.access_token;
-  } catch {
+  if (!rt) {
+    expireSession();
     return null;
   }
+
+  const res = await fetch(`${BASE}/application/o/token/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: rt,
+      client_id: CLIENT_ID,
+    }).toString(),
+  });
+  if (res.status === 400 || res.status === 401) {
+    if (getRefreshToken() !== rt) return getAccessToken(); // another tab won the race
+    expireSession();
+    return null;
+  }
+  // Sign-in server unavailable: keep the session so a later attempt can succeed
+  if (!res.ok) throw new Error('Could not renew the session');
+
+  const data = await res.json();
+  localStorage.setItem(K.access, data.access_token);
+  if (data.refresh_token) localStorage.setItem(K.refresh, data.refresh_token);
+  if (data.expires_in) localStorage.setItem(K.expires, String(Date.now() + data.expires_in * 1000));
+  return data.access_token;
+}
+
+let refreshing = null;
+
+/**
+ * Get a new access token after the server rejected one. Simultaneous callers
+ * share one request. Returns null once the session is over (the user is sent to
+ * sign-in); throws if the sign-in server cannot be reached.
+ */
+export function refreshAccessToken(rejectedToken) {
+  refreshing = refreshing || requestNewToken(rejectedToken).finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
 }

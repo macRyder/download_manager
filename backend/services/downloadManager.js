@@ -4,6 +4,24 @@ const path = require('path');
 const fs = require('fs');
 const FileUtils = require('../utils/fileUtils');
 
+// aria2c exit codes worth explaining (see EXIT STATUS in its manual)
+const ARIA2_ERRORS = {
+  2: 'The server took too long to respond',
+  3: 'File not found on the server',
+  5: 'The download was too slow',
+  6: 'Network problem while downloading',
+  8: 'The server does not support resuming this download',
+  9: 'Not enough disk space',
+  15: 'Could not open the file for writing',
+  16: 'Could not create the file',
+  17: 'Could not write to disk',
+  18: 'Could not create the folder',
+  19: 'Could not find the server (DNS lookup failed)',
+  22: 'The server refused the request or returned an error',
+  23: 'Too many redirects',
+  24: 'The server requires a login',
+};
+
 class DownloadManager {
   constructor(baseDir, sseService, config, databaseService, logger) {
     this.baseDir = baseDir;
@@ -11,7 +29,11 @@ class DownloadManager {
     this.config = config;
     this.db = databaseService;
     this.logger = logger;
-    this.downloads = new Map(); // active + queued downloads in memory
+    // Unfinished downloads only. Finished ones live in the database.
+    this.downloads = new Map();
+    // Cancelled while queued: the worker must skip these if it still gets the job
+    this.cancelledIds = new Set();
+    this.shuttingDown = false;
     this.queueService = null;   // set via setQueueService after init
   }
 
@@ -66,6 +88,44 @@ class DownloadManager {
     return false;
   }
 
+  /** Build the in-memory record for a download that is about to be queued. */
+  _newDownload({ id, url, folder, name, connections, startTime }) {
+    const filename = FileUtils.extractFilename(url);
+    return {
+      id,
+      url,
+      folder: folder || '',
+      filename,
+      name: name || filename,
+      status: 'queued',
+      progress: 0,
+      speed: '0 KB/s',
+      downloaded: null,
+      total: null,
+      eta: '-',
+      startTime: startTime || Date.now(),
+      method: 'aria2c',
+      connections: connections || this.config.DEFAULT_CONNECTIONS,
+      error: null,
+    };
+  }
+
+  /**
+   * After a restart, list jobs that are still in the Redis queue so they are
+   * visible and can be cancelled before the worker reaches them.
+   */
+  async restoreQueued() {
+    for (const job of await this.queueService.getPendingJobs()) {
+      const { downloadId, url, folder, connections, name } = job.data;
+      if (this.downloads.has(downloadId) || this.cancelledIds.has(downloadId)) continue;
+      const info = this._newDownload({
+        id: downloadId, url, folder, connections, name, startTime: job.timestamp,
+      });
+      info.jobId = job.id;
+      this.downloads.set(downloadId, info);
+    }
+  }
+
   /**
    * Enqueue a download. Creates the download info, stores it as 'queued',
    * and adds a job to BullMQ. The worker will call processDownload().
@@ -90,24 +150,9 @@ class DownloadManager {
       : this.config.DEFAULT_CONNECTIONS;
 
     const downloadId = uuidv4();
-    const filename = FileUtils.extractFilename(url);
-
-    const downloadInfo = {
-      id: downloadId,
-      url,
-      folder: safeFolder,
-      filename,
-      name: name || filename,
-      status: 'queued',
-      progress: 0,
-      speed: '0 KB/s',
-      downloaded: '0 B',
-      total: 'Unknown',
-      eta: '-',
-      startTime: Date.now(),
-      method: 'aria2c',
-      connections: conn,
-    };
+    const downloadInfo = this._newDownload({
+      id: downloadId, url, folder: safeFolder, name, connections: conn,
+    });
 
     this.downloads.set(downloadId, downloadInfo);
     this.logger.download('download_queued', {
@@ -134,8 +179,8 @@ class DownloadManager {
     }).catch((err) => {
       this.logger.error('Failed to enqueue download', { id: downloadId, error: err.message });
       downloadInfo.status = 'failed';
-      downloadInfo.error = 'Failed to enqueue: ' + err.message;
-      this.sse.broadcastDownloadComplete(downloadId, 'failed', downloadInfo.error);
+      downloadInfo.error = 'Could not add to the queue: ' + err.message;
+      this._finish(downloadInfo);
     });
 
     return { downloadId, message: 'Download queued' };
@@ -152,32 +197,19 @@ class DownloadManager {
       let downloadInfo = this.downloads.get(downloadId);
 
       // Cancelled while still waiting in the queue — never start it.
-      if (downloadInfo?.cancelled) {
+      if (this.cancelledIds.delete(downloadId)) {
         resolve();
         return;
       }
 
       // On retries, the download may already exist in memory
       if (!downloadInfo) {
-        const filename = FileUtils.extractFilename(url);
-        downloadInfo = {
-          id: downloadId,
-          url,
-          folder,
-          filename,
-          name: name || filename,
-          status: 'downloading',
-          progress: 0,
-          speed: '0 KB/s',
-          downloaded: '0 B',
-          total: 'Unknown',
-          eta: '-',
-          startTime: Date.now(),
-          method: 'aria2c',
-          connections,
-        };
+        downloadInfo = this._newDownload({
+          id: downloadId, url, folder, name, connections, startTime: job.timestamp,
+        });
         this.downloads.set(downloadId, downloadInfo);
       }
+      downloadInfo.jobId = job.id;
 
       // Prepare download path — download directly into the selected folder.
       // The display name is purely cosmetic and does not create a subfolder.
@@ -198,12 +230,6 @@ class DownloadManager {
       if (job.attemptsMade > 0) {
         this.logger.download('download_retrying', {
           id: downloadId, attempt: job.attemptsMade + 1, name: downloadInfo.name,
-        });
-        this.sse.broadcast({
-          type: 'download_retrying',
-          id: downloadId,
-          attempt: job.attemptsMade + 1,
-          maxAttempts: job.opts.attempts,
         });
       }
 
@@ -236,6 +262,10 @@ class DownloadManager {
         this.parseAria2cOutput(data.toString(), downloadInfo);
       });
 
+      // aria2c could not be started at all; 'close' follows with a null code
+      let spawnError = null;
+      downloadProcess.on('error', (err) => { spawnError = err; });
+
       downloadProcess.on('close', (code) => {
         stdoutPaths.flush();
         stderrPaths.flush();
@@ -245,6 +275,9 @@ class DownloadManager {
         if (fs.existsSync(urlFilePath)) {
           fs.unlinkSync(urlFilePath);
         }
+
+        // Leave the job unfinished so the queue picks it up after the restart.
+        if (this.shuttingDown) return;
 
         // User cancelled the download — status is already 'cancelled' and persisted;
         // resolve (not reject) so BullMQ doesn't schedule a retry.
@@ -261,12 +294,13 @@ class DownloadManager {
           this.logger.download('download_completed', {
             id: downloadInfo.id, name: downloadInfo.name, total: downloadInfo.total
           });
-          this._persistDownload(downloadInfo);
-          this.sse.broadcastDownloadComplete(downloadInfo.id, 'completed', null);
+          this._releaseSharedFile(downloadInfo);
+          this._finish(downloadInfo);
           resolve();
         } else {
-          const error = `Process exited with code ${code}`;
-          downloadInfo.status = 'failed';
+          const error = spawnError
+            ? `Could not start aria2c: ${spawnError.message}`
+            : ARIA2_ERRORS[code] || `Download failed (aria2c exit code ${code})`;
           downloadInfo.error = error;
           this.logger.downloadError('download_failed', {
             id: downloadInfo.id, name: downloadInfo.name,
@@ -288,8 +322,53 @@ class DownloadManager {
     if (downloadInfo && !downloadInfo.cancelled) {
       downloadInfo.status = 'failed';
       downloadInfo.error = err.message;
-      this._persistDownload(downloadInfo);
-      this.sse.broadcastDownloadComplete(downloadId, 'failed', err.message);
+      this._finish(downloadInfo);
+    }
+  }
+
+  /** Called when an attempt failed and the queue will try again after a wait. */
+  onDownloadRetrying(job, err) {
+    const info = this.downloads.get(job.data.downloadId);
+    if (!info || info.cancelled) return;
+    Object.assign(info, {
+      status: 'retrying',
+      error: err.message,
+      speed: '0 KB/s',
+      eta: '-',
+      attempt: job.attemptsMade + 1,
+      maxAttempts: job.opts.attempts,
+    });
+    this.sse.broadcast({
+      type: 'download_retrying',
+      id: info.id,
+      error: info.error,
+      attempt: info.attempt,
+      maxAttempts: info.maxAttempts,
+    });
+  }
+
+  /**
+   * Save a finished download and drop it from memory, so the database is the
+   * only place that remembers it. Kept in memory if saving fails.
+   */
+  _finish(info) {
+    info.finishedAt = Date.now();
+    if (this._persistDownload(info)) this.downloads.delete(info.id);
+    if (info.status === 'cancelled') {
+      this.sse.broadcastDownloadCancelled(info.id);
+    } else {
+      this.sse.broadcastDownloadComplete(this._serializeDownload(info));
+    }
+  }
+
+  /**
+   * A second download of the same URL can write to the same file. Once one of
+   * them has finished it, cancelling the other must not delete it.
+   */
+  _releaseSharedFile(finished) {
+    if (!finished.outputPath) return;
+    for (const other of this.downloads.values()) {
+      if (other !== finished && other.outputPath === finished.outputPath) other.keepFile = true;
     }
   }
 
@@ -297,32 +376,36 @@ class DownloadManager {
    * Retry a failed download by re-enqueuing it.
    */
   async retryDownload(id) {
-    const downloadInfo = this.downloads.get(id);
-    if (!downloadInfo) {
+    const saved = this.downloads.get(id) || this.db.getDownloadById(id);
+    if (!saved) {
       throw new Error('Download not found');
     }
-    if (downloadInfo.status !== 'failed') {
+    if (saved.status !== 'failed') {
       throw new Error('Only failed downloads can be retried');
     }
 
-    downloadInfo.status = 'queued';
-    downloadInfo.progress = 0;
-    downloadInfo.error = null;
-    downloadInfo.speed = '0 KB/s';
-    downloadInfo.eta = '-';
+    const downloadInfo = this._newDownload(saved);
+    this.downloads.set(id, downloadInfo);
 
     this.sse.broadcast({
       type: 'download_queued',
       download: this._serializeDownload(downloadInfo),
     });
 
-    downloadInfo.jobId = await this.queueService.addDownload({
-      downloadId: id,
-      url: downloadInfo.url,
-      folder: downloadInfo.folder,
-      connections: downloadInfo.connections,
-      name: downloadInfo.name,
-    });
+    try {
+      downloadInfo.jobId = await this.queueService.addDownload({
+        downloadId: id,
+        url: downloadInfo.url,
+        folder: downloadInfo.folder,
+        connections: downloadInfo.connections,
+        name: downloadInfo.name,
+      });
+    } catch (err) {
+      downloadInfo.status = 'failed';
+      downloadInfo.error = 'Could not add to the queue: ' + err.message;
+      this._finish(downloadInfo);
+      throw new Error(downloadInfo.error);
+    }
     if (downloadInfo.cancelled) this._removeQueuedJob(downloadInfo);
 
     this.logger.download('download_retry_manual', { id, name: downloadInfo.name });
@@ -334,6 +417,7 @@ class DownloadManager {
     // would flip a cancelled download back to "downloading" in the UI.
     if (downloadInfo.cancelled) return;
 
+    const { progress, speed, eta, downloaded, total } = downloadInfo;
     const progressMatch = output.match(/\((\d+)%\)/);
     if (progressMatch) {
       downloadInfo.progress = parseInt(progressMatch[1]);
@@ -355,9 +439,12 @@ class DownloadManager {
       downloadInfo.total = sizeMatch[2];
     }
 
-    this.sse.broadcastDownloadProgress(
-      downloadInfo.id, downloadInfo.progress, downloadInfo.speed, downloadInfo.eta
-    );
+    // aria2c prints several lines a second; only report real changes
+    if (progress !== downloadInfo.progress || speed !== downloadInfo.speed
+      || eta !== downloadInfo.eta || downloaded !== downloadInfo.downloaded
+      || total !== downloadInfo.total) {
+      this.sse.broadcastDownloadProgress(downloadInfo);
+    }
   }
 
   getDownloads() {
@@ -389,7 +476,8 @@ class DownloadManager {
       merged.set(d.id, this._serializeDownload(d));
     }
 
-    return Array.from(merged.values());
+    return Array.from(merged.values())
+      .sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
   }
 
   _serializeDownload(d) {
@@ -407,6 +495,9 @@ class DownloadManager {
       total: d.total,
       method: d.method,
       startTime: d.startTime,
+      finishedAt: d.finishedAt || null,
+      attempt: d.attempt,
+      maxAttempts: d.maxAttempts,
       error: d.error,
     };
   }
@@ -416,28 +507,36 @@ class DownloadManager {
   }
 
   removeFromHistory(id) {
+    const active = this.downloads.get(id);
+    if (active && !['completed', 'failed', 'cancelled'].includes(active.status)) {
+      throw new Error('This download is still active. Cancel it first.');
+    }
     this.downloads.delete(id);
-    return this.db.deleteDownload(id);
+    this.db.deleteDownload(id);
+    this.sse.broadcast({ type: 'download_removed', id });
   }
 
   clearHistory() {
     this.db.clearHistory();
+    this.sse.broadcast({ type: 'history_cleared' });
   }
 
   _persistDownload(downloadInfo) {
     try {
       this.db.saveDownload(downloadInfo);
+      return true;
     } catch (err) {
       this.logger.error('Failed to persist download', { id: downloadInfo.id, error: err.message });
+      return false;
     }
   }
 
   cancelDownload(id) {
-    const download = this.downloads.get(id);
+    const download = this.downloads.get(id) || this.db.getDownloadById(id);
     if (!download) {
       throw new Error('Download not found');
     }
-    if (['completed', 'cancelled'].includes(download.status)) {
+    if (['completed', 'failed', 'cancelled'].includes(download.status)) {
       throw new Error(`Download is already ${download.status}`);
     }
 
@@ -451,12 +550,13 @@ class DownloadManager {
       // The 'close' handler deletes the partial file once aria2c has exited.
       download.process.kill();
     } else {
+      this.cancelledIds.add(id);
       this._deletePartialFile(download);
     }
 
     download.status = 'cancelled';
-    this._persistDownload(download);
-    this.sse.broadcastDownloadCancelled(id);
+    download.error = null;
+    this._finish(download);
     this.logger.download('download_cancelled', { id, name: download.name });
 
     return { success: true };
@@ -481,6 +581,10 @@ class DownloadManager {
       const outputPath = DownloadManager.parseOutputPath(line);
       if (outputPath && path.dirname(outputPath) === downloadInfo.downloadPath) {
         downloadInfo.outputPath = outputPath;
+        // Show the name the file really has, unless the user chose one
+        const filename = path.basename(outputPath);
+        if (downloadInfo.name === downloadInfo.filename) downloadInfo.name = filename;
+        downloadInfo.filename = filename;
       }
     };
     return {
@@ -513,7 +617,7 @@ class DownloadManager {
    */
   _deletePartialFile(download) {
     const filePath = download.outputPath;
-    if (!filePath) return;
+    if (!filePath || download.keepFile) return;
 
     // Two downloads of the same URL can share a file; leave it to the other one.
     for (const other of this.downloads.values()) {
@@ -527,6 +631,17 @@ class DownloadManager {
         this.logger.error('Failed to delete download file', { path: target, error: e.message });
       }
     }
+  }
+
+  /** Stop aria2c cleanly so partial files can be resumed after a restart. */
+  async shutdown() {
+    this.shuttingDown = true;
+    const running = [...this.downloads.values()].map((d) => d.process).filter(Boolean);
+    await Promise.all(running.map((p) => new Promise((resolve) => {
+      p.once('close', resolve);
+      p.kill();
+      setTimeout(resolve, 5000).unref();
+    })));
   }
 
   getDownloadCount() {

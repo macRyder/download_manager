@@ -41,9 +41,12 @@ function createDownloadRoutes(downloadManager) {
 
   // Remove a single entry from history
   router.delete('/history/:id', (req, res) => {
-    const { id } = req.params;
-    downloadManager.removeFromHistory(id);
-    res.json({ success: true });
+    try {
+      downloadManager.removeFromHistory(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(409).json({ error: error.message });
+    }
   });
 
   // Retry a failed download

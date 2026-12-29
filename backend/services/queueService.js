@@ -3,7 +3,7 @@ const { Queue, Worker } = require('bullmq');
 const QUEUE_NAME = 'downloads';
 
 class QueueService {
-  constructor(config, onProcess, onFailed, logger) {
+  constructor(config, { onProcess, onRetrying, onFailed }, logger) {
     this.logger = logger;
     this.config = config;
 
@@ -21,6 +21,7 @@ class QueueService {
     );
 
     this.worker.on('failed', (job, err) => {
+      if (!job) return; // job vanished from Redis; nothing to update
       const remaining = (job.opts.attempts || 1) - job.attemptsMade;
       if (remaining > 0) {
         this.logger.download('download_retrying', {
@@ -29,6 +30,7 @@ class QueueService {
           maxAttempts: job.opts.attempts,
           error: err.message,
         });
+        onRetrying(job, err);
       } else {
         onFailed(job, err);
       }
@@ -85,12 +87,19 @@ class QueueService {
     return { waiting, active, failed, delayed };
   }
 
+  /** Jobs that have not finished: waiting, waiting to retry, or interrupted. */
+  async getPendingJobs() {
+    const jobs = await this.queue.getJobs(['waiting', 'delayed', 'active']);
+    return jobs.filter(Boolean);
+  }
+
   async getFailedJobs() {
     return this.queue.getFailed();
   }
 
   async close() {
-    await this.worker.close();
+    // Do not wait for running downloads, which can take hours
+    await this.worker.close(true);
     await this.queue.close();
   }
 }
