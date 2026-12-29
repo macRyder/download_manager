@@ -1,16 +1,44 @@
-# React + Vite
+# Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 and Vite, with Tailwind CSS, Radix (dialogs and menus), React Router and
+Lucide icons.
 
-Currently, two official plugins are available:
+```bash
+npm install
+npm run dev      # needs a running backend, see below
+npm run lint
+npm run build
+```
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+The development server passes `/api` to `http://localhost:5000`. For a backend
+elsewhere, set `DEV_API_TARGET`:
 
-## React Compiler
+```bash
+DEV_API_TARGET=http://192.0.2.10:5000 npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Sign-in is off in development unless you set `VITE_AUTH_ENABLED=true`,
+`VITE_OIDC_BASE` and `VITE_OIDC_CLIENT_ID`. Then Authentik must also allow
+`http://localhost:5173/callback` as a redirect address. In production these are build
+arguments in `docker-compose.yml`, so changing them needs a rebuild.
 
-## Expanding the ESLint configuration
+## Where things are
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+| Path | Purpose |
+|---|---|
+| `src/pages/` | Downloads and Files, one component per address |
+| `src/components/AppShell.jsx` | Navigation, and state that outlives a page change |
+| `src/components/ui/` | Buttons, fields, dialogs and menus |
+| `src/services/events.js` | The one live connection: tickets, reconnecting, heartbeat |
+| `src/services/api.js` | All requests, token renewal and error messages |
+| `src/auth.js` | Sign-in with Authentik |
+| `src/index.css` | Colours and fonts for both themes |
+
+## Conventions
+
+- Use the colour names from `index.css` (`bg-surface`, `text-muted-foreground`),
+  never raw colours, so both themes keep working.
+- Show status with an icon and a word, never by colour alone.
+- Make everything you can tap at least 44 px on phones (`min-h-11`).
+- Menu items that open a dialog need `opensDialog`, or the dialog loses the focus.
+- In dialogs, mark the first field with `data-autofocus` instead of `autoFocus`.
