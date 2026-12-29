@@ -90,9 +90,9 @@ The event stream is opened with a single-use ticket from POST `/api/events/ticke
 
 ### Docker Setup
 - **`docker-compose.yml`** — 3 services: `redis` (redis:7-alpine), `backend` (node:22-alpine + aria2c), `frontend` (nginx:alpine serving built static files)
-- Multi-stage builds for minimal images (~26MB frontend, ~70MB backend)
+- Multi-stage builds; backend tests are included in the image (`docker run --rm --network none download_manager-backend node --test`)
 - Frontend nginx proxies `/api/*` to `backend:5000` (including SSE with buffering disabled)
-- Volumes: `redis_data` (queue persistence), `backend_data` (SQLite), `backend_logs` (logs), host bind mount for `/home/hp_server/media` (download target)
+- Volumes: `redis_data` (queue persistence), `backend_data` (SQLite), `backend/logs` on the host (logs), host bind mount for `/home/hp_server/media` (download target)
 - Backend connects to Redis via `REDIS_HOST=redis` env var
 
 ### External Dependency

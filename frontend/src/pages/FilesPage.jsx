@@ -62,7 +62,8 @@ export default function FilesPage() {
   const [result, setResult] = useState({ path: null });
   const [version, setVersion] = useState(0);
   const refresh = () => setVersion(v => v + 1);
-  // After an action that removes its own row: the focused button goes with it
+  // After opening a folder, or an action that removes its own row, the focused
+  // element is gone. Continue from the top of the page content.
   const focusLostRef = useRef(false);
   const refreshWithoutRow = () => {
     focusLostRef.current = true;
@@ -80,6 +81,12 @@ export default function FilesPage() {
       .catch((error) => current && setResult({ path, error }));
     return () => { current = false; };
   }, [path, version]);
+
+  const previousPathRef = useRef(path);
+  useEffect(() => {
+    if (previousPathRef.current !== path) focusLostRef.current = true;
+    previousPathRef.current = path;
+  }, [path]);
 
   useEffect(() => {
     if (!focusLostRef.current || document.activeElement !== document.body) return;
