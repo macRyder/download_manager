@@ -45,7 +45,7 @@ cd backend && npm test   # needs aria2c and tar; uses temporary folders only
 2. `DownloadManager.createDownload()` enqueues a job to BullMQ (status: `queued`)
 3. BullMQ worker picks up the job (max 3 concurrent) → spawns `aria2c` child process
 4. `DownloadManager` parses aria2c stdout for progress, broadcasts updates via `SSEService`
-5. Frontend `useDownloads` hook receives SSE events via `EventSource`, updates state + localStorage
+5. Frontend `useDownloads` hook receives SSE events via `EventSource`, updates state
 6. On failure, BullMQ retries up to 3 times with exponential backoff (5s, 10s, 20s)
 7. On completion/failure/cancel, the download is persisted to SQLite
 8. `DownloadList` renders the current download status
